@@ -1,9 +1,9 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:royal_airlines/core/theme/app_colors.dart';
 import 'package:royal_airlines/core/theme/app_spacing.dart';
 import 'package:royal_airlines/core/theme/app_theme.dart';
 import 'package:royal_airlines/core/utils/currency_formatter.dart';
-import 'package:royal_airlines/features/booking/controller/booking_controller.dart';
+import 'package:royal_airlines/features/booking/widgets/baggage_option.dart';
 import 'package:royal_airlines/shared/widgets/section_title.dart';
 
 class BaggageSelector extends StatelessWidget {
@@ -126,8 +126,7 @@ class _BaggageOptionCard extends StatelessWidget {
                       color: isSelected
                           ? null
                           : AppColors.primary.withValues(alpha: 0.08),
-                      borderRadius:
-                          BorderRadius.circular(AppSpacing.radiusMd),
+                      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
                     ),
                     child: Icon(
                       _icon,

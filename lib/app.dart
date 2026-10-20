@@ -46,32 +46,10 @@ class _AuthGate extends StatefulWidget {
 }
 
 class _AuthGateState extends State<_AuthGate> {
-  String? _loadedForUserId;
-
   @override
   void initState() {
     super.initState();
     context.read<AuthController>().tryRestoreSession();
-  }
-
-  void _syncReservationsWithSession(AuthController authController) {
-    final store = context.read<ReservationsStore>();
-    final user = authController.currentUser;
-
-    if (!authController.isAuthenticated || user == null) {
-      if (_loadedForUserId != null) {
-        _loadedForUserId = null;
-        store.clear();
-      }
-      return;
-    }
-
-    if (_loadedForUserId == user.id) return;
-    _loadedForUserId = user.id;
-    // Recupera el historial de reservas de ESTA cuenta desde disco, para
-    // que no aparezca vacío cada vez que se reinicia la app o se vuelve
-    // a iniciar sesión (no es solo un estado de Hot Reload).
-    store.loadForUser(user.id);
   }
 
   @override
@@ -89,11 +67,6 @@ class _AuthGateState extends State<_AuthGate> {
             ),
           );
         }
-
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          _syncReservationsWithSession(authController);
-        });
 
         return authController.isAuthenticated
             ? const MainNavigation()

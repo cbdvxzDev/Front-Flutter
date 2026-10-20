@@ -73,11 +73,12 @@ class FareModel {
 
   factory FareModel.fromJson(Map<String, dynamic> json) {
     return FareModel(
-      travelClass: travelClassFromStorageKey(json['travelClass'] as String),
-      tierName: json['tierName'] as String,
-      price: (json['price'] as num).toDouble(),
-      seatsAvailable: json['seatsAvailable'] as int,
-      benefits: (json['benefits'] as List).cast<String>(),
+      travelClass:
+          travelClassFromStorageKey(json['travelClass'] as String? ?? ''),
+      tierName: json['tierName'] as String? ?? '',
+      price: (json['price'] as num?)?.toDouble() ?? 0,
+      seatsAvailable: json['seatsAvailable'] as int? ?? 0,
+      benefits: (json['benefits'] as List? ?? const []).cast<String>(),
     );
   }
 
@@ -186,18 +187,19 @@ class FlightModel {
   }
 
   factory FlightModel.fromJson(Map<String, dynamic> json) {
+    final fares = json['fares'];
     return FlightModel(
       id: json['id'] as String,
-      airline: json['airline'] as String,
-      flightNumber: json['flightNumber'] as String,
-      aircraft: json['aircraft'] as String,
+      airline: json['airline'] as String? ?? '',
+      flightNumber: json['flightNumber'] as String? ?? '',
+      aircraft: json['aircraft'] as String? ?? '',
       origin: AirportModel.fromJson(json['origin'] as Map<String, dynamic>),
       destination:
           AirportModel.fromJson(json['destination'] as Map<String, dynamic>),
       departureTime: DateTime.parse(json['departureTime'] as String),
       arrivalTime: DateTime.parse(json['arrivalTime'] as String),
-      stops: json['stops'] as int,
-      fares: (json['fares'] as List)
+      stops: json['stops'] as int? ?? 0,
+      fares: (fares as List? ?? const [])
           .map((f) => FareModel.fromJson(f as Map<String, dynamic>))
           .toList(),
     );

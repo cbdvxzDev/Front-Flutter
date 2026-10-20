@@ -1,13 +1,11 @@
 import 'package:royal_airlines/core/network/api_client.dart';
 import 'package:royal_airlines/core/network/api_contracts.dart';
-import 'package:royal_airlines/models/airport_model.dart';
 import 'package:royal_airlines/models/flight_model.dart';
-import 'package:royal_airlines/models/travel_class.dart';
 
 /// FlightService
 /// -------------
-/// Servicio HTTP para buscar vuelos. Está listo para consumir el backend
-/// real cuando se desactive el modo mock de AppConfig.
+/// Servicio HTTP para buscar vuelos y consultar el detalle contra el
+/// backend real (Spring Boot). Nunca genera datos localmente.
 class FlightService {
   FlightService({ApiClient? client}) : _client = client ?? ApiClient();
 
@@ -25,8 +23,11 @@ class FlightService {
       queryParameters: {
         'origin': origin,
         'destination': destination,
-        'departureDate': departureDate.toIso8601String(),
-        if (returnDate != null) 'returnDate': returnDate.toIso8601String(),
+        // Fecha simple (yyyy-MM-dd) exactamente como pide el contrato:
+        // un backend con LocalDate estricto rechazaría el ISO datetime.
+        'departureDate': departureDate.toIso8601String().split('T').first,
+        if (returnDate != null)
+          'returnDate': returnDate.toIso8601String().split('T').first,
         'passengers': passengers.toString(),
       },
     );
@@ -34,59 +35,25 @@ class FlightService {
     final data = response['data'];
     final items = data is List ? data : const <dynamic>[];
     return items
-        .map((item) => _flightFromMap(item as Map<String, dynamic>))
+        .map((item) => FlightModel.fromJson(item as Map<String, dynamic>))
         .toList();
   }
 
-  FlightModel _flightFromMap(Map<String, dynamic> json) {
-    final origin =
-        AirportModel.fromJson(json['origin'] as Map<String, dynamic>);
-    final destination =
-        AirportModel.fromJson(json['destination'] as Map<String, dynamic>);
-
-    final fares = (json['fares'] as List? ?? const [])
-        .map((item) => _fareFromMap(item as Map<String, dynamic>))
-        .toList();
-
-    return FlightModel(
-      id: json['id'] as String,
-      airline: json['airline'] as String,
-      flightNumber: json['flightNumber'] as String,
-      aircraft: json['aircraft'] as String,
-      origin: origin,
-      destination: destination,
-      departureTime: DateTime.parse(json['departureTime'] as String),
-      arrivalTime: DateTime.parse(json['arrivalTime'] as String),
-      stops: json['stops'] as int? ?? 0,
-      fares: fares,
+  /// Detalle de un vuelo puntual (`GET /flights/{flightId}`): devuelve
+  /// el vuelo con sus tarifas y cupos ACTUALIZADOS, según lo tenga el
+  /// backend en este momento.
+  Future<FlightModel> getFlightDetail(String flightId) async {
+    final response = await _client.get(
+      ApiEndpoints.flightDetail.replaceAll(
+        '{flightId}',
+        Uri.encodeComponent(flightId),
+      ),
     );
-  }
 
-  FareModel _fareFromMap(Map<String, dynamic> json) {
-    final travelClass = _travelClassFromString(json['travelClass'] as String);
-    return FareModel(
-      travelClass: travelClass,
-      tierName: json['tierName'] as String,
-      price: (json['price'] as num).toDouble(),
-      seatsAvailable: json['seatsAvailable'] as int? ?? 0,
-      benefits: (json['benefits'] as List? ?? const []).cast<String>(),
-    );
-  }
-
-  TravelClass _travelClassFromString(String value) {
-    switch (value.toLowerCase()) {
-      case 'economy':
-        return TravelClass.economy;
-      case 'premium_economy':
-      case 'premiumeconomy':
-        return TravelClass.premiumEconomy;
-      case 'business':
-        return TravelClass.business;
-      case 'first':
-      case 'first_class':
-        return TravelClass.first;
-      default:
-        return TravelClass.economy;
+    final data = response['data'];
+    if (data is! Map<String, dynamic>) {
+      throw const ApiException('El backend no devolvió el detalle del vuelo');
     }
+    return FlightModel.fromJson(data);
   }
 }

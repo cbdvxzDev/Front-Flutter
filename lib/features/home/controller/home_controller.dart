@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:royal_airlines/features/home/repository/home_repository.dart';
 import 'package:royal_airlines/models/airport_model.dart';
-import 'package:royal_airlines/models/travel_class.dart';
+import 'package:royal_airlines/models/promotion_model.dart';
 
 /// TripType
 /// --------
@@ -72,7 +72,6 @@ class HomeController extends ChangeNotifier {
   DateTime? _departureDate;
   DateTime? _returnDate;
   PassengerCount _passengers = const PassengerCount();
-  TravelClass _travelClass = TravelClass.economy;
 
   // --- Datos cargados ---
   List<AirportModel> _airports = [];
@@ -86,37 +85,46 @@ class HomeController extends ChangeNotifier {
   DateTime? get departureDate => _departureDate;
   DateTime? get returnDate => _returnDate;
   PassengerCount get passengers => _passengers;
-  TravelClass get travelClass => _travelClass;
 
   List<AirportModel> get airports => _airports;
   List<PromotionModel> get promotions => _promotions;
   List<AirportModel> get popularDestinations => _popularDestinations;
   bool get isLoading => _isLoading;
 
-  /// Carga inicial de datos mock. Se llama una sola vez al crear el
+  /// Carga inicial de datos. Se llama una sola vez al crear el
   /// controller (ver [HomeScreen]).
+  ///
+  /// Si el backend no responde (caído, sin red, timeout), el error se
+  /// traga aquí a propósito: Home no tiene pantalla de error, y lo
+  /// importante es dejar de girar el indicador de carga para que la
+  /// quede usable (con listas vacías) en vez de quedarse bloqueada en
+  /// `_isLoading = true`.
   Future<void> loadHomeData() async {
     _isLoading = true;
     notifyListeners();
 
-    final results = await Future.wait([
-      _repository.getAirports(),
-      _repository.getPromotions(),
-      _repository.getPopularDestinations(),
-    ]);
+    try {
+      final results = await Future.wait([
+        _repository.getAirports(),
+        _repository.getPromotions(),
+        _repository.getPopularDestinations(),
+      ]);
 
-    _airports = results[0] as List<AirportModel>;
-    _promotions = results[1] as List<PromotionModel>;
-    _popularDestinations = results[2] as List<AirportModel>;
+      _airports = results[0] as List<AirportModel>;
+      _promotions = results[1] as List<PromotionModel>;
+      _popularDestinations = results[2] as List<AirportModel>;
 
-    // Origen/destino iniciales sugeridos, si hay suficientes aeropuertos.
-    if (_airports.length >= 2) {
-      _origin = _airports[0];
-      _destination = _airports[1];
+      // Origen/destino iniciales sugeridos, si hay suficientes aeropuertos.
+      if (_airports.length >= 2) {
+        _origin = _airports[0];
+        _destination = _airports[1];
+      }
+    } catch (_) {
+      // Sin backend no hay catálogo: se conserva lo que ya se tenga.
+    } finally {
+      _isLoading = false;
+      notifyListeners();
     }
-
-    _isLoading = false;
-    notifyListeners();
   }
 
   void setTripType(TripType type) {
@@ -160,11 +168,6 @@ class HomeController extends ChangeNotifier {
 
   void updatePassengers(PassengerCount count) {
     _passengers = count;
-    notifyListeners();
-  }
-
-  void setTravelClass(TravelClass travelClass) {
-    _travelClass = travelClass;
     notifyListeners();
   }
 }

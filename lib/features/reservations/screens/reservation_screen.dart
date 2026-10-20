@@ -50,36 +50,43 @@ class _ReservationsList extends StatelessWidget {
     final reservations = store.reservations;
     final upcomingCount = reservations
         .where(
-          (reservation) => reservation.flight.departureTime.isAfter(DateTime.now()),
+          (reservation) =>
+              reservation.flight.departureTime.isAfter(DateTime.now()),
         )
         .length;
 
-    return ListView.builder(
-      physics: const BouncingScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(
-        AppSpacing.screenPadding,
-        AppSpacing.md,
-        AppSpacing.screenPadding,
-        AppSpacing.xxl,
-      ),
-      itemCount: reservations.length + 1,
-      itemBuilder: (context, index) {
-        if (index == 0) {
-          return Padding(
-            padding: const EdgeInsets.only(bottom: AppSpacing.xl),
-            child: _ReservationsHero(
-              totalCount: reservations.length,
-              upcomingCount: upcomingCount,
-            ),
-          );
-        }
+    return RefreshIndicator(
+      onRefresh: store.refresh,
+      color: AppColors.primary,
+      child: ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(
+          parent: BouncingScrollPhysics(),
+        ),
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.screenPadding,
+          AppSpacing.md,
+          AppSpacing.screenPadding,
+          AppSpacing.xxl,
+        ),
+        itemCount: reservations.length + 1,
+        itemBuilder: (context, index) {
+          if (index == 0) {
+            return Padding(
+              padding: const EdgeInsets.only(bottom: AppSpacing.xl),
+              child: _ReservationsHero(
+                totalCount: reservations.length,
+                upcomingCount: upcomingCount,
+              ),
+            );
+          }
 
-        final reservation = reservations[index - 1];
-        return ReservationCard(
-          reservation: reservation,
-          index: index - 1,
-        );
-      },
+          final reservation = reservations[index - 1];
+          return ReservationCard(
+            reservation: reservation,
+            index: index - 1,
+          );
+        },
+      ),
     );
   }
 }
@@ -688,7 +695,8 @@ class _GuestReservationsPrompt extends StatelessWidget {
             ),
             const SizedBox(height: AppSpacing.md),
             TextButton(
-              onPressed: () => Navigator.of(context).pushNamed(AppRoutes.register),
+              onPressed: () =>
+                  Navigator.of(context).pushNamed(AppRoutes.register),
               child: const Text(
                 'Crear una cuenta nueva',
                 style: TextStyle(

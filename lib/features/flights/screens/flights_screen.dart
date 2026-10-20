@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:royal_airlines/core/theme/app_colors.dart';
 import 'package:royal_airlines/core/theme/app_spacing.dart';
+import 'package:royal_airlines/features/auth/controller/auth_controller.dart';
+import 'package:royal_airlines/features/auth/screens/login_screen.dart';
 import 'package:royal_airlines/features/booking/controller/trip_booking_controller.dart';
 import 'package:royal_airlines/features/booking/screens/leg_booking_screen.dart';
 import 'package:royal_airlines/features/flights/controller/flight_controller.dart';
@@ -23,9 +25,8 @@ import 'package:royal_airlines/models/flight_model.dart';
 /// CheckoutScreen. La diferencia entre ambos vive únicamente en
 /// [TripBookingController.isRoundTrip]: si es `false`, [LegBookingScreen]
 /// salta directo a Checkout tras un solo tramo; si es `true`, encadena
-/// un segundo [FlightsScreen] para el regreso antes de Checkout. Ya no
-/// existe un camino separado a un [BookingScreen] independiente — un
-/// único flujo modular para ambos casos, como se pidió.
+/// un segundo [FlightsScreen] para el regreso antes de Checkout. Un
+/// único flujo modular para ambos casos.
 class FlightsScreen extends StatelessWidget {
   final FlightSearchParams searchParams;
   final TripLegType legType;
@@ -103,6 +104,24 @@ class _FlightsScreenBody extends StatelessWidget {
     FlightModel flight,
     FareModel fare,
   ) {
+    // Guard de invitado: reservar y pagar requieren token en el header
+    // (`Authorization`), así que un invitado no puede llegar a Checkout.
+    // Se redirige a Login en vez de esperar un 401 confuso en el pago.
+    final auth = context.read<AuthController>();
+    if (!auth.isAuthenticated) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              'Inicia sesión o crea una cuenta para completar tu reserva'),
+          backgroundColor: AppColors.primary,
+        ),
+      );
+      Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const LoginScreen()),
+      );
+      return;
+    }
+
     final passengers = controller.searchParams.passengers;
     final requiredSeatCount = passengers.adults + passengers.children;
 
@@ -207,8 +226,7 @@ class _FlightsScreenBody extends StatelessWidget {
                         padding: const EdgeInsets.fromLTRB(18, 14, 18, 24),
                         children: [
                           Row(
-                            mainAxisAlignment:
-                                MainAxisAlignment.spaceBetween,
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               Text(
                                 '${controller.resultsCount} vuelos encontrados',
@@ -231,8 +249,8 @@ class _FlightsScreenBody extends StatelessWidget {
                           ...controller.visibleFlights.map(
                             (flight) => FlightCard(
                               flight: flight,
-                              isBestOption: controller.bestOptionFlight?.id ==
-                                  flight.id,
+                              isBestOption:
+                                  controller.bestOptionFlight?.id == flight.id,
                               onSelect: (f, fare) => _handleFlightSelected(
                                   context, controller, f, fare),
                             ),

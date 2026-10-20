@@ -1,16 +1,13 @@
 import 'package:royal_airlines/core/network/api_client.dart';
 import 'package:royal_airlines/core/network/api_contracts.dart';
-import 'package:royal_airlines/models/airport_model.dart';
 import 'package:royal_airlines/models/flight_model.dart';
 import 'package:royal_airlines/models/passenger_model.dart';
 import 'package:royal_airlines/models/payment_model.dart';
 import 'package:royal_airlines/models/reservation_model.dart';
-import 'package:royal_airlines/models/travel_class.dart';
 
 /// ReservationService
 /// ------------------
-/// Servicio de historial y detalle de reservas. Está preparado para un
-/// backend real, pero también soporta un modo mock sin romper la app.
+/// Servicio de historial y detalle de reservas contra el backend real.
 class ReservationService {
   ReservationService({ApiClient? client}) : _client = client ?? ApiClient();
 
@@ -32,13 +29,36 @@ class ReservationService {
         .toList();
   }
 
+  /// Detalle puntual de una reserva (`GET /reservations/{reservationId}`):
+  /// devuelve los datos MÁS ACTUALIZADOS (estado, vuelo, asientos,
+  /// precio) que tenga el backend para esa reserva.
+  Future<ReservationModel> fetchReservationDetail(String reservationId) async {
+    final response = await _client.get(
+      ApiEndpoints.reservationDetail.replaceAll(
+        '{reservationId}',
+        Uri.encodeComponent(reservationId),
+      ),
+    );
+
+    final data = response['data'];
+    if (data is! Map<String, dynamic>) {
+      throw const ApiException(
+        'El backend no devolvió el detalle de la reserva',
+      );
+    }
+    return _reservationFromMap(data);
+  }
+
+  /// Parsea una reserva usando los MISMOS modelos que el resto de la
+  /// app (`FlightModel`/`FareModel`), para que la forma aceptada por el
+  /// backend sea una sola: `flight` siempre incluye `fares` (plural).
+  /// El `fare` de nivel reserva es la tarifa que el pasajero eligió.
   ReservationModel _reservationFromMap(Map<String, dynamic> json) {
-    final flight = _flightFromMap(json['flight'] as Map<String, dynamic>);
-    final fare = _fareFromMap(json['fare'] as Map<String, dynamic>);
-    final payment = PaymentModel(
-      cardHolderName: json['payment']['cardHolderName'] as String,
-      maskedCardNumber: json['payment']['maskedCardNumber'] as String,
-      expiry: json['payment']['expiry'] as String,
+    final flight = FlightModel.fromJson(json['flight'] as Map<String, dynamic>);
+    final selectedFare =
+        FareModel.fromJson(json['fare'] as Map<String, dynamic>);
+    final payment = PaymentModel.fromJson(
+      json['payment'] as Map<String, dynamic>,
     );
 
     final passengers = (json['passengers'] as List? ?? const [])
@@ -55,57 +75,12 @@ class ReservationService {
       id: json['id'] as String,
       confirmationCode: json['confirmationCode'] as String,
       flight: flight,
-      fare: fare,
+      fare: selectedFare,
       seats: (json['seats'] as List? ?? const []).cast<String>(),
       passengers: passengers,
       payment: payment,
       totalPrice: (json['totalPrice'] as num).toDouble(),
       bookedAt: DateTime.parse(json['bookedAt'] as String),
     );
-  }
-
-  FlightModel _flightFromMap(Map<String, dynamic> json) {
-    final origin =
-        AirportModel.fromJson(json['origin'] as Map<String, dynamic>);
-    final destination =
-        AirportModel.fromJson(json['destination'] as Map<String, dynamic>);
-
-    return FlightModel(
-      id: json['id'] as String,
-      airline: json['airline'] as String,
-      flightNumber: json['flightNumber'] as String,
-      aircraft: json['aircraft'] as String,
-      origin: origin,
-      destination: destination,
-      departureTime: DateTime.parse(json['departureTime'] as String),
-      arrivalTime: DateTime.parse(json['arrivalTime'] as String),
-      stops: json['stops'] as int? ?? 0,
-      fares: [_fareFromMap(json['fare'] as Map<String, dynamic>)],
-    );
-  }
-
-  FareModel _fareFromMap(Map<String, dynamic> json) {
-    return FareModel(
-      travelClass: _travelClassFromString(json['travelClass'] as String),
-      tierName: json['tierName'] as String,
-      price: (json['price'] as num).toDouble(),
-      seatsAvailable: json['seatsAvailable'] as int? ?? 0,
-      benefits: (json['benefits'] as List? ?? const []).cast<String>(),
-    );
-  }
-
-  TravelClass _travelClassFromString(String value) {
-    switch (value.toLowerCase()) {
-      case 'economy':
-        return TravelClass.economy;
-      case 'premium_economy':
-        return TravelClass.premiumEconomy;
-      case 'business':
-        return TravelClass.business;
-      case 'first':
-        return TravelClass.first;
-      default:
-        return TravelClass.economy;
-    }
   }
 }

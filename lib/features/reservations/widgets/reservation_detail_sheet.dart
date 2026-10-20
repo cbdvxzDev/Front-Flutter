@@ -5,15 +5,49 @@ import 'package:royal_airlines/core/theme/app_theme.dart';
 import 'package:royal_airlines/core/utils/currency_formatter.dart';
 import 'package:royal_airlines/features/reservations/widgets/boarding_pass_card.dart';
 import 'package:royal_airlines/models/reservation_model.dart';
+import 'package:royal_airlines/services/reservation_service.dart';
 import 'package:royal_airlines/shared/widgets/custom_button.dart';
 
-class ReservationDetailSheet extends StatelessWidget {
+/// ReservationDetailSheet
+/// ----------------------
+/// Abre el detalle de una reserva. Recibe los datos de la lista como
+/// arranque inmediato y en paralelo refresca `GET /reservations/{id}`
+/// para mostrar la versión ACTUALIZADA (estado, asientos, precio) que
+/// tenga el backend; si el backend falla, se queda con los datos locales.
+class ReservationDetailSheet extends StatefulWidget {
   final ReservationModel reservation;
 
   const ReservationDetailSheet({super.key, required this.reservation});
 
-  String _formatDate(DateTime date) =>
-      '${date.day.toString().padLeft(2, '0')}/'
+  @override
+  State<ReservationDetailSheet> createState() => _ReservationDetailSheetState();
+}
+
+class _ReservationDetailSheetState extends State<ReservationDetailSheet> {
+  late ReservationModel _reservation;
+  final ReservationService _service = ReservationService();
+
+  @override
+  void initState() {
+    super.initState();
+    _reservation = widget.reservation;
+    _refreshDetail();
+  }
+
+  Future<void> _refreshDetail() async {
+    try {
+      final fresh = await _service.fetchReservationDetail(
+        widget.reservation.id,
+      );
+      if (!mounted) return;
+      setState(() => _reservation = fresh);
+    } catch (_) {
+      // Backend caído o detalle inexistente: la hoja ya muestra datos
+      // válidos de la lista, así que no se bloquea ni se cierra.
+    }
+  }
+
+  String _formatDate(DateTime date) => '${date.day.toString().padLeft(2, '0')}/'
       '${date.month.toString().padLeft(2, '0')}/${date.year}';
 
   String _formatTime(DateTime time) =>
@@ -34,7 +68,7 @@ class ReservationDetailSheet extends StatelessWidget {
             AppSpacing.screenPadding,
             AppSpacing.xxl,
           ),
-          child: BoardingPassCard(reservation: reservation),
+          child: BoardingPassCard(reservation: _reservation),
         ),
       ),
     );
@@ -42,6 +76,7 @@ class ReservationDetailSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final reservation = _reservation;
     final flight = reservation.flight;
     final passengerName = reservation.passengers.isNotEmpty
         ? reservation.passengers.first.fullName
@@ -254,7 +289,8 @@ class ReservationDetailSheet extends StatelessWidget {
                     child: _DetailTile(
                       icon: Icons.people_alt_rounded,
                       title: 'Pasajeros',
-                      value: '${reservation.passengers.length} viajero(s)\n$passengerName',
+                      value:
+                          '${reservation.passengers.length} viajero(s)\n$passengerName',
                     ),
                   ),
                 ],
@@ -312,7 +348,8 @@ class ReservationDetailSheet extends StatelessWidget {
                       height: 44,
                       decoration: BoxDecoration(
                         gradient: AppColors.goldGradient,
-                        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                        borderRadius:
+                            BorderRadius.circular(AppSpacing.radiusMd),
                       ),
                       child: const Icon(
                         Icons.payments_rounded,
@@ -414,7 +451,9 @@ class _StatusBadge extends StatelessWidget {
             : AppColors.textOnPrimary.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(999),
         border: Border.all(
-          color: isUpcoming ? AppColors.gold : Colors.white.withValues(alpha: 0.14),
+          color: isUpcoming
+              ? AppColors.gold
+              : Colors.white.withValues(alpha: 0.14),
         ),
       ),
       child: Text(

@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:royal_airlines/core/animations/app_motion.dart';
 import 'package:royal_airlines/core/theme/app_colors.dart';
 import 'package:royal_airlines/core/theme/app_spacing.dart';
@@ -96,7 +96,8 @@ class SeatSelector extends StatelessWidget {
                         width: 30,
                         height: 30,
                         decoration: BoxDecoration(
-                          color: AppColors.textOnPrimary.withValues(alpha: 0.14),
+                          color:
+                              AppColors.textOnPrimary.withValues(alpha: 0.14),
                           borderRadius:
                               BorderRadius.circular(AppSpacing.radiusSm),
                         ),

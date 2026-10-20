@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:royal_airlines/core/theme/app_colors.dart';
 import 'package:royal_airlines/core/theme/app_spacing.dart';
 import 'package:royal_airlines/core/theme/app_theme.dart';
@@ -55,7 +55,8 @@ class FareSelector extends StatelessWidget {
                 decoration: BoxDecoration(
                   gradient: AppColors.primaryGradient,
                   borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
-                  border: Border.all(color: AppColors.gold.withValues(alpha: 0.4)),
+                  border:
+                      Border.all(color: AppColors.gold.withValues(alpha: 0.4)),
                   boxShadow: [...AppShadows.floating, ...AppShadows.goldGlow],
                 ),
                 child: Column(
@@ -108,7 +109,8 @@ class FareSelector extends StatelessWidget {
                             vertical: AppSpacing.xs,
                           ),
                           decoration: BoxDecoration(
-                            color: AppColors.textOnPrimary.withValues(alpha: 0.14),
+                            color:
+                                AppColors.textOnPrimary.withValues(alpha: 0.14),
                             borderRadius:
                                 BorderRadius.circular(AppSpacing.radiusSm),
                           ),
@@ -166,7 +168,8 @@ class FareSelector extends StatelessWidget {
                             vertical: AppSpacing.sm,
                           ),
                           decoration: BoxDecoration(
-                            color: AppColors.textOnPrimary.withValues(alpha: 0.12),
+                            color:
+                                AppColors.textOnPrimary.withValues(alpha: 0.12),
                             borderRadius:
                                 BorderRadius.circular(AppSpacing.radiusMd),
                           ),

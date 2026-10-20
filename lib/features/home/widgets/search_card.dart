@@ -6,7 +6,6 @@ import 'package:royal_airlines/features/flights/screens/flights_screen.dart';
 import 'package:royal_airlines/features/home/controller/home_controller.dart';
 import 'package:royal_airlines/features/home/widgets/passenger_selector.dart';
 import 'package:royal_airlines/features/home/widgets/selector_field.dart';
-import 'package:royal_airlines/features/home/widgets/travel_class_selector.dart';
 import 'package:royal_airlines/features/home/widgets/trip_type_selector.dart';
 import 'package:royal_airlines/models/airport_model.dart';
 import 'package:royal_airlines/shared/widgets/custom_button.dart';
@@ -152,11 +151,6 @@ class SearchCard extends StatelessWidget {
           PassengerSelector(
             value: controller.passengers,
             onChanged: controller.updatePassengers,
-          ),
-          const SizedBox(height: AppSpacing.md),
-          TravelClassSelector(
-            value: controller.travelClass,
-            onChanged: controller.setTravelClass,
           ),
           const SizedBox(height: AppSpacing.xl),
           CustomButton(

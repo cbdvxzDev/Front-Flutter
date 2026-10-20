@@ -122,6 +122,8 @@ class FlightController extends ChangeNotifier {
         origin: searchParams.origin,
         destination: searchParams.destination,
         date: searchParams.departureDate,
+        returnDate: searchParams.returnDate,
+        passengers: searchParams.passengers.total,
       );
     } on ApiException catch (e) {
       _flights = [];
@@ -143,6 +145,18 @@ class FlightController extends ChangeNotifier {
   void setStopsFilter(StopsFilter filter) {
     _stopsFilter = filter;
     notifyListeners();
+  }
+
+  /// Reconsulta `GET /flights/{flightId}` para obtener el vuelo con
+  /// tarifas y cupos ACTUALIZADOS antes de abrir el detalle de tarifas.
+  /// Si el backend falla, devuelve el vuelo tal como vino de la
+  /// búsqueda (ya tenemos datos locales) — nunca bloquea la UI.
+  Future<FlightModel> refreshFlightDetail(FlightModel flight) async {
+    try {
+      return await _repository.getFlightDetail(flight.id);
+    } catch (_) {
+      return flight;
+    }
   }
 
   bool _matchesStopsFilter(FlightModel flight) {

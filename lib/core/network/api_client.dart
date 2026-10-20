@@ -8,22 +8,39 @@ import 'package:royal_airlines/services/session_storage.dart';
 
 /// ApiClient
 /// ---------
-/// Client base para todas las llamadas al backend. Mantiene un único
-/// punto de entrada para endpoints, parsing y manejo de errores, de modo
-/// que la UI y los servicios no tengan logica de red mezclada.
+/// Cliente base para todas las llamadas al backend real (Spring Boot).
+/// Mantiene un único punto de entrada para endpoints, parsing y manejo
+/// de errores, de modo que la UI y los servicios no tengan lógica de
+/// red mezclada.
 ///
-/// Toda petición real (GET/POST/PUT) pasa por [_send], que aplica un
-/// timeout y traduce errores de bajo nivel (sin internet, DNS,
-/// conexión rechazada, timeout) a un [ApiException] con un mensaje que
-/// la UI puede mostrar directamente, en vez de dejar que la excepción
-/// cruda (`SocketException`, `TimeoutException`, etc.) llegue sin
-/// envolver hasta la pantalla.
+/// Toda petición (GET/POST/PUT) pasa por [_send], que aplica un timeout
+/// y traduce errores de bajo nivel (sin internet, DNS, conexión
+/// rechazada, timeout) a un [ApiException] con un mensaje que la UI
+/// puede mostrar directamente, en vez de dejar que la excepción cruda
+/// (`SocketException`, `TimeoutException`, etc.) llegue sin envolver
+/// hasta la pantalla.
 class ApiClient {
-  ApiClient({String? baseUrl})
+  ApiClient({String? baseUrl, http.Client? client})
       : _baseUrl =
-            (baseUrl ?? AppConfig.baseUrl).replaceAll(RegExp(r'/+$'), '');
+            (baseUrl ?? AppConfig.baseUrl).replaceAll(RegExp(r'/+$'), ''),
+        _providedClient = client;
 
   final String _baseUrl;
+
+  /// Cliente HTTP inyectable (los tests usan un cliente simulado). Se
+  /// crea perezosamente en la primera petición para no tocar la red al
+  /// solo construir el objeto.
+  final http.Client? _providedClient;
+
+  /// Cliente compartido por TODAS las instancias de ApiClient: cada
+  /// servicio crea su propio ApiClient (algunos por interacción de la
+  /// UI), y un `http.Client` nuevo por llamada dejaría sockets sin
+  /// cerrar. Uno solo reutiliza el pool de conexiones de principio a
+  /// fin de la sesión. Los tests inyectan su propio cliente y no lo
+  /// usan.
+  static final http.Client _sharedClient = http.Client();
+
+  late final http.Client _http = _providedClient ?? _sharedClient;
 
   static const Duration _timeout = Duration(seconds: 12);
 
@@ -82,12 +99,7 @@ class ApiClient {
     Map<String, String>? queryParameters,
     Map<String, String>? headers,
   }) async {
-    if (AppConfig.useMockApi) {
-      return _mockResponse('GET', path,
-          queryParameters: queryParameters, headers: headers);
-    }
-
-    final response = await _send(() async => http.get(
+    final response = await _send(() async => _http.get(
           _uri(path, queryParameters),
           headers: await _defaultHeaders(headers: headers),
         ));
@@ -99,11 +111,7 @@ class ApiClient {
     required Map<String, dynamic> body,
     Map<String, String>? headers,
   }) async {
-    if (AppConfig.useMockApi) {
-      return _mockResponse('POST', path, body: body, headers: headers);
-    }
-
-    final response = await _send(() async => http.post(
+    final response = await _send(() async => _http.post(
           _uri(path),
           headers: await _defaultHeaders(headers: headers),
           body: jsonEncode(body),
@@ -116,37 +124,12 @@ class ApiClient {
     required Map<String, dynamic> body,
     Map<String, String>? headers,
   }) async {
-    if (AppConfig.useMockApi) {
-      return _mockResponse('PUT', path, body: body, headers: headers);
-    }
-
-    final response = await _send(() async => http.put(
+    final response = await _send(() async => _http.put(
           _uri(path),
           headers: await _defaultHeaders(headers: headers),
           body: jsonEncode(body),
         ));
     return _decodeResponse(response, path: path, method: 'PUT');
-  }
-
-  Map<String, dynamic> _mockResponse(
-    String method,
-    String path, {
-    Map<String, dynamic>? body,
-    Map<String, String>? queryParameters,
-    Map<String, String>? headers,
-  }) {
-    final uri = _uri(path, queryParameters);
-    return {
-      'success': true,
-      'message': 'mock-api-enabled',
-      'method': method,
-      'url': uri.toString(),
-      'headers': headers ?? const <String, String>{},
-      'body': body ?? <String, dynamic>{},
-      'data': <String, dynamic>{
-        'status': 'mock-success',
-      },
-    };
   }
 
   Map<String, dynamic> _decodeResponse(
@@ -162,18 +145,42 @@ class ApiClient {
     try {
       decoded = jsonDecode(response.body);
     } on FormatException {
-      throw const ApiException(
-          'La respuesta del backend no tiene formato JSON válido');
+      // Página HTML de error de Spring/proxy, 502/503 con body raro...
+      // se conserva el statusCode para que quien dependa de 401 (p. ej.
+      // tryRestoreSession limpiando la sesión) siga pudiendo decidir.
+      throw ApiException(
+        'La respuesta del backend no tiene formato JSON válido',
+        statusCode: response.statusCode,
+      );
     }
 
     if (decoded is! Map<String, dynamic>) {
-      throw const ApiException(
-          'La respuesta del backend no tiene formato JSON válido');
+      throw ApiException(
+        'La respuesta del backend no tiene formato JSON válido',
+        statusCode: response.statusCode,
+      );
     }
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      final errorMessage =
-          decoded['message'] ?? 'Error inesperado del servidor';
+      // El mensaje del backend se acepta SOLO si es string: si un día
+      // Spring Boot responde con un objeto/number en `message`, esto no
+      // debe explotar con un TypeError dentro del cliente.
+      final rawMessage = decoded['message'];
+      final errorMessage = rawMessage is String && rawMessage.isNotEmpty
+          ? rawMessage
+          : 'Error inesperado del servidor';
+      throw ApiException(errorMessage, statusCode: response.statusCode);
+    }
+
+    // Aunque el HTTP sea 2xx, el backend puede marcar la operación como
+    // fallida con `success: false` (p. ej. 200 en login con credenciales
+    // inválidas). Ese caso también debe tratarse como error.
+    final success = decoded['success'];
+    if (success is bool && !success) {
+      final rawMessage = decoded['message'];
+      final errorMessage = rawMessage is String && rawMessage.isNotEmpty
+          ? rawMessage
+          : 'El backend reportó la operación como fallida';
       throw ApiException(errorMessage, statusCode: response.statusCode);
     }
 

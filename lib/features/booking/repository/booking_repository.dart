@@ -2,25 +2,30 @@ import 'package:royal_airlines/models/flight_model.dart';
 import 'package:royal_airlines/models/passenger_model.dart';
 import 'package:royal_airlines/models/payment_model.dart';
 import 'package:royal_airlines/models/reservation_model.dart';
-import 'package:royal_airlines/core/config/app_config.dart';
 import 'package:royal_airlines/services/booking_service.dart';
-import 'package:royal_airlines/services/payment_service.dart';
+
+/// Error propio del flujo de reserva/pago, para que la UI pueda
+/// mostrar un mensaje claro cuando el backend rechaza la operación.
+class PaymentException implements Exception {
+  const PaymentException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
 
 /// BookingRepository
 /// -----------------
-/// Única responsable de "confirmar" una reserva. Hoy es MOCK LOCAL:
-/// simula la latencia de un pago/reserva real y genera un código de
-/// confirmación determinístico. El día que exista un backend real de
-/// pagos/reservas, solo este archivo cambia — [BookingController] no
-/// se entera.
+/// Única responsable de confirmar una reserva contra el backend real:
+/// 1. `POST /bookings` crea la reserva (queda en estado pendiente de
+///    pago) y devuelve el `bookingId`.
+/// 2. `POST /payments/confirm` confirma el pago de esa reserva y
+///    devuelve el `reservationId` y el `confirmationCode`.
 class BookingRepository {
-  BookingRepository({
-    PaymentService? paymentService,
-    BookingService? bookingService,
-  })  : _paymentService = paymentService ?? PaymentService(),
-        _bookingService = bookingService ?? BookingService();
+  BookingRepository({BookingService? bookingService})
+      : _bookingService = bookingService ?? BookingService();
 
-  final PaymentService _paymentService;
   final BookingService _bookingService;
 
   Future<ReservationModel> confirmBooking({
@@ -30,86 +35,51 @@ class BookingRepository {
     required List<PassengerModel> passengers,
     required PaymentModel payment,
     required double totalPrice,
+    Map<String, dynamic>? extras,
   }) async {
-    if (!AppConfig.useMockApi) {
-      final booking = await _bookingService.createBooking(
-        flightId: flight.id,
-        passengers: passengers,
-        fareType: fare.travelClass.name,
-        seats: seats,
-      );
-      final bookingId = booking['bookingId'] as String?;
-      if (bookingId == null || bookingId.isEmpty) {
-        throw const PaymentException(
-            'El backend no devolvió el identificador de reserva.');
-      }
-
-      final paymentResponse = await _bookingService.confirmBooking(
-        bookingId: bookingId,
-        payment: payment,
-        totalPrice: totalPrice,
-      );
-      if (paymentResponse['status'] != 'approved') {
-        throw const PaymentException(
-            'Pago rechazado por la entidad financiera.');
-      }
-
-      final reservationId =
-          paymentResponse['reservationId'] as String? ?? bookingId;
-      final confirmationCode =
-          paymentResponse['confirmationCode'] as String? ?? reservationId;
-      return ReservationModel(
-        id: reservationId,
-        confirmationCode: confirmationCode,
-        flight: flight,
-        fare: fare,
-        seats: seats,
-        passengers: passengers,
-        payment: payment,
-        totalPrice: totalPrice,
-        bookedAt: DateTime.now(),
-      );
+    final booking = await _bookingService.createBooking(
+      flightId: flight.id,
+      passengers: passengers,
+      fareType: fare.travelClass.name,
+      seats: seats,
+      extras: extras,
+    );
+    final bookingId = booking['bookingId'] as String?;
+    if (bookingId == null || bookingId.isEmpty) {
+      throw const PaymentException(
+          'El backend no devolvió el identificador de reserva.');
     }
 
-    final paymentResult = await _paymentService.processPayment(
-      payment: payment,
-      totalPrice: totalPrice,
-    );
+    // El backend calcula el totalPrice definitivo (tarifa + asientos +
+    // extras). El pago DEBE enviar ese monto para que la entidad
+    // financiera y el backend coincidan; el total del cliente solo se
+    // conserva como fallback si el backend aún no devuelve totalPrice.
+    final backendTotal = booking['totalPrice'];
+    final amount = backendTotal is num ? backendTotal.toDouble() : totalPrice;
 
-    if (!paymentResult.approved) {
+    final paymentResponse = await _bookingService.confirmBooking(
+      bookingId: bookingId,
+      payment: payment,
+      totalPrice: amount,
+    );
+    if (paymentResponse['status'] != 'approved') {
       throw const PaymentException('Pago rechazado por la entidad financiera.');
     }
 
-    await Future.delayed(const Duration(milliseconds: 700));
-
-    final now = DateTime.now();
-    final id = 'res_${now.millisecondsSinceEpoch}';
-
+    final reservationId =
+        paymentResponse['reservationId'] as String? ?? bookingId;
+    final confirmationCode =
+        paymentResponse['confirmationCode'] as String? ?? reservationId;
     return ReservationModel(
-      id: id,
-      confirmationCode: _generateConfirmationCode(id),
+      id: reservationId,
+      confirmationCode: confirmationCode,
       flight: flight,
       fare: fare,
       seats: seats,
       passengers: passengers,
       payment: payment,
-      totalPrice: totalPrice,
-      bookedAt: now,
+      totalPrice: amount,
+      bookedAt: DateTime.now(),
     );
-  }
-
-  /// Genera un código de confirmación estilo aerolínea (6 caracteres
-  /// alfanuméricos en mayúscula), derivado del id para que sea
-  /// determinístico y fácil de depurar durante el desarrollo.
-  String _generateConfirmationCode(String seed) {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    final hash = seed.hashCode.abs();
-    final buffer = StringBuffer();
-    var value = hash;
-    for (var i = 0; i < 6; i++) {
-      buffer.write(chars[value % chars.length]);
-      value ~/= chars.length;
-    }
-    return buffer.toString();
   }
 }

@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:royal_airlines/core/animations/app_motion.dart';
 import 'package:royal_airlines/core/theme/app_colors.dart';
 import 'package:royal_airlines/core/theme/app_spacing.dart';
@@ -101,9 +101,7 @@ class _CustomButtonState extends State<CustomButton> {
                           ],
                         ),
               color: _isSecondary
-                  ? (_isPressed
-                      ? AppColors.surfaceVariant
-                      : AppColors.surface)
+                  ? (_isPressed ? AppColors.surfaceVariant : AppColors.surface)
                   : null,
               borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
               border: Border.all(

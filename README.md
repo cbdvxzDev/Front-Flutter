@@ -1,5 +1,6 @@
 # Royal Airlines
 
+
 Aplicación móvil Flutter para la gestión y reserva de vuelos. El proyecto
 integra una experiencia de pasajero, una API REST con Spring Boot y un módulo
 de minería de datos.
@@ -8,35 +9,41 @@ de minería de datos.
 
 ```text
 Flutter  -- HTTP/REST -->  Spring Boot  -- bajo demanda -->  Python
-                              |
-                              v
-                           MongoDB
+   |                         |
+   |                         v
+   |                    MongoDB
+   |               (localhost:27017)
+   v
+Backend: localhost:8080
 ```
 
 - **Flutter:** interfaz móvil, navegación, validación y consumo de API.
-- **Spring Boot:** API principal, autenticación, reservas y conexión con la
-  base de datos.
+  Siempre consume la API real; no existe modo mock dentro de la app.
+- **Spring Boot:** API principal en `http://localhost:8080`, autenticación,
+  reservas y conexión con la base de datos.
 - **Python:** procesamiento de minería de datos solicitado por Spring Boot
   cuando se necesitan resultados agregados.
-- **MongoDB:** persistencia de usuarios, reservas y datos de operación.
+- **MongoDB:** persistencia de usuarios, reservas y datos de operación,
+  en `localhost:27017`. Solo Spring Boot se conecta a MongoDB.
 
-Flutter no llama a Python directamente. Toda la comunicación de la aplicación
-se realiza con los endpoints REST de Spring Boot.
+Flutter no llama a Python ni a MongoDB directamente. Toda la comunicación
+de la aplicación se realiza con los endpoints REST de Spring Boot.
 
 ## Funcionalidades
 
 | Módulo | Función |
 | --- | --- |
-| Autenticación | Registro, inicio de sesión, sesión segura y cambio de contraseña. |
+| Autenticación | Registro, inicio de sesión, sesión segura, recuperación y cambio de contraseña. Login con Google y Apple. |
 | Inicio | Selección de origen/destino, promociones y destinos destacados. |
 | Vuelos | Búsqueda, filtros, comparación de tarifas y señales predictivas. |
-| Reserva | Selección de tarifa, asientos, equipaje, extras, pasajeros y pago simulado. |
+| Reserva | Selección de tarifa, asientos, equipaje, extras, pasajeros y pago. |
 | Mis reservas | Historial y detalle de las reservas del pasajero. |
 | Para ti | Perfil de viajero basado en el historial personal y comparación con la comunidad. |
 | Perfil | Información de la cuenta y acceso a sus reservas. |
 
 Todas las cuentas usan la misma experiencia de pasajero: no hay roles ni
-pantallas administrativas.
+pantallas administrativas. La autenticación es con correo y contraseña,
+o mediante Google/Apple Sign-In (verificado por el backend).
 
 ## Minería de datos
 
@@ -68,7 +75,7 @@ El contrato completo para el backend está en
 
 | Área | Endpoints principales |
 | --- | --- |
-| Autenticación | `POST /auth/register`, `POST /auth/login`, `GET /auth/me` |
+| Autenticación | `POST /auth/register`, `POST /auth/login`, `GET /auth/me`, `POST /auth/forgot-password`, `POST /auth/google`, `POST /auth/apple` |
 | Inicio | `GET /airports`, `GET /promotions`, `GET /destinations` |
 | Vuelos | `GET /flights/search`, `GET /flights/{flightId}` |
 | Reserva y pago | `POST /bookings`, `POST /payments/confirm` |
@@ -81,16 +88,15 @@ Las rutas protegidas reciben el encabezado:
 Authorization: Bearer <token>
 ```
 
-La app mantiene datos locales mientras el backend no esté disponible. Cuando
-Spring Boot esté listo, se activa la conexión real sin cambiar pantallas ni
-controladores:
+La URL por defecto es `http://localhost:8080/v1`, la correcta cuando
+Spring Boot corre en la misma máquina que Flutter (Windows/Linux/macOS o
+web). Para otros escenarios se puede cambiar sin tocar código:
 
 ```powershell
-flutter run --dart-define=USE_MOCK_API=false --dart-define=API_BASE_URL=http://10.0.2.2:8080
+flutter run --dart-define=API_BASE_URL=http://10.0.2.2:8080
 ```
 
-Para un teléfono físico, reemplace `http://10.0.2.2:8080` por la dirección IP
-local o por la URL HTTPS pública del backend. La guía detallada está en
+(`10.0.2.2` solo aplica al emulador Android.) La guía detallada está en
 [docs/connection-guide.md](docs/connection-guide.md).
 
 ## Estructura
@@ -106,8 +112,10 @@ docs/
   api-contract.md
   connection-guide.md
 tools/
-  mock-backend.js
+  README.md                guía completa del Mock Server
+  mock-backend.js          servidor de prueba (Node, sin dependencias)
   verify_real_integration.dart
+  data/                    datos del Mock Server (NO son assets de Flutter)
 ```
 
 La secuencia de datos es:
@@ -120,10 +128,18 @@ No se realizan llamadas HTTP directamente desde las pantallas.
 
 ## Ejecutar el proyecto
 
+1. Arrancar Spring Boot en `http://localhost:8080` (y MongoDB en
+   `localhost:27017`).
+2. Correr Flutter:
+
 ```powershell
 flutter pub get
 flutter run
 ```
+
+Si el backend no está corriendo, la app muestra mensajes de error claros
+en cada pantalla que dependa de la red (no se rompe), y vuelve a
+funcionar en cuanto el backend responde.
 
 ### Validación
 
@@ -133,27 +149,36 @@ flutter test
 flutter build apk --debug
 ```
 
-### Verificar REST sin esperar al backend final
+### Mock Server (solo para verificar el contrato sin Spring Boot)
 
-El repositorio incluye un servidor de prueba que cumple el mismo contrato que
-Spring Boot:
+`tools/mock-backend.js` es un servidor Node sin dependencias que
+implementa los 18 endpoints de
+[`docs/api-contract.md`](docs/api-contract.md). NO es parte de la app:
+sirve para que el equipo de Flutter pueda validar sus peticiones y
+parsers contra un doble del backend mientras Spring Boot se desarrolla.
 
 ```powershell
-# Terminal 1
+# Terminal 1: levantar el Mock Server (puerto 8080)
 node tools/mock-backend.js
 
-# Terminal 2
+# Terminal 2: correr Flutter contra ese servidor
+flutter run
+
+# Opcional: verificar todos los parsers con peticiones HTTP reales
 dart run tools/verify_real_integration.dart
 ```
 
-Este verificador prueba autenticación, aeropuertos, búsqueda de vuelos,
-reservas, pago y `GET /insights/community`.
+Guía completa (requisitos, URLs, datos, limitaciones):
+[`tools/README.md`](tools/README.md).
 
 ## Seguridad y persistencia
 
 - El token de sesión se almacena con `flutter_secure_storage`.
 - La sesión expira automáticamente después de siete días.
+- Al arrancar, la sesión guardada se valida contra `GET /auth/me`; si el
+  backend responde 401 se cierra la sesión, y si el backend está caído
+  se conserva la sesión local.
 - Las reservas se guardan localmente por usuario y se conservan al cerrar
-  sesión o reiniciar la aplicación.
-- El pago es académico y simulado: no se almacena número completo de tarjeta
-  ni CVV.
+  sesión o reiniciar la aplicación (la fuente de verdad es el backend).
+- El pago es académico y simulado en el backend: no se almacena número
+  completo de tarjeta ni CVV.

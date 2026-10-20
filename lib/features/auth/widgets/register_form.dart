@@ -60,16 +60,6 @@ class _RegisterFormState extends State<RegisterForm> {
     }
   }
 
-  Future<void> _handleSocialLogin(
-      BuildContext context, AuthController auth, String provider) async {
-    FocusScope.of(context).unfocus();
-    await auth.loginWithProvider(provider);
-    if (!context.mounted) return;
-    if (auth.isAuthenticated) {
-      Navigator.of(context).pushReplacementNamed(AppRoutes.main);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     return Consumer<AuthController>(
@@ -137,15 +127,12 @@ class _RegisterFormState extends State<RegisterForm> {
                   label: 'Crear cuenta',
                   isLoading: auth.isRegisterLoading,
                   onPressed: () => _handleRegister(auth)),
-              const SizedBox(height: AppSpacing.xxxl),
-              const _DividerWithText(text: 'O regístrate con'),
               const SizedBox(height: AppSpacing.xl),
               SocialLoginButtons(
-                  onGooglePressed: () =>
-                      _handleSocialLogin(context, auth, 'Google'),
-                  onApplePressed: () =>
-                      _handleSocialLogin(context, auth, 'Apple')),
-              const SizedBox(height: AppSpacing.xxxl),
+                onSuccess: () =>
+                    Navigator.of(context).pushReplacementNamed(AppRoutes.main),
+              ),
+              const SizedBox(height: AppSpacing.xl + 4),
               const _LoginLink(),
             ],
           ),
@@ -269,28 +256,6 @@ class _TermsCheckbox extends StatelessWidget {
                     fontSize: 11.5,
                     fontWeight: FontWeight.w600)),
           ),
-      ],
-    );
-  }
-}
-
-class _DividerWithText extends StatelessWidget {
-  final String text;
-  const _DividerWithText({required this.text});
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        const Expanded(child: Divider(color: AppColors.divider)),
-        Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 13),
-            child: Text(text,
-                style: const TextStyle(
-                    fontSize: 11.5,
-                    color: AppColors.textTertiary,
-                    fontWeight: FontWeight.w600))),
-        const Expanded(child: Divider(color: AppColors.divider)),
       ],
     );
   }

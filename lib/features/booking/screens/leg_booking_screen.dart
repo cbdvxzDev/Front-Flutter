@@ -19,10 +19,9 @@ import 'package:royal_airlines/shared/widgets/custom_button.dart';
 /// LegBookingScreen
 /// -----------------
 /// Selección de tarifa/asiento/equipaje de UN tramo del viaje (ida o
-/// regreso). Reutiliza los mismos widgets que [BookingScreen] usa
-/// para "Solo ida" ([FareSelector], [SeatSelector], [BaggageSelector])
-/// pero operando sobre el [LegBooking] activo del [TripBookingController]
-/// compartido, en vez de un [BookingController] propio.
+/// regreso). Reutiliza los mismos widgets ([FareSelector],
+/// [SeatSelector], [BaggageSelector]) pero operando sobre el
+/// [LegBooking] activo del [TripBookingController] compartido.
 ///
 /// Al continuar: si es el tramo de IDA y el viaje es redondo, navega
 /// de vuelta a [FlightsScreen] pero para el tramo de REGRESO (origen/

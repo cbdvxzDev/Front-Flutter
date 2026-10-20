@@ -1,9 +1,11 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'package:royal_airlines/core/animations/app_motion.dart';
 import 'package:royal_airlines/core/theme/app_colors.dart';
 import 'package:royal_airlines/core/theme/app_spacing.dart';
 import 'package:royal_airlines/core/theme/app_theme.dart';
 import 'package:royal_airlines/core/utils/currency_formatter.dart';
+import 'package:royal_airlines/features/flights/controller/flight_controller.dart';
 import 'package:royal_airlines/features/flights/widgets/airline_info.dart';
 import 'package:royal_airlines/features/flights/widgets/fare_details_sheet.dart';
 import 'package:royal_airlines/features/flights/widgets/flight_time_card.dart';
@@ -36,10 +38,25 @@ class FlightCard extends StatefulWidget {
 
 class _FlightCardState extends State<FlightCard> {
   bool _isPressed = false;
+  bool _isLoadingDetail = false;
 
   Future<void> _openFareSheet(BuildContext context) async {
-    final fare = await FareDetailsSheet.show(context, widget.flight);
-    if (fare != null) widget.onSelect(widget.flight, fare);
+    if (_isLoadingDetail) return;
+    setState(() => _isLoadingDetail = true);
+    try {
+      // Pide el detalle ACTUALIZADO del vuelo (tarifas/cupos frescos
+      // de GET /flights/{flightId}) antes de mostrar las tarifas.
+      final controller = context.read<FlightController>();
+      final freshFlight = await controller.refreshFlightDetail(widget.flight);
+      if (!context.mounted) return;
+
+      final fare = await FareDetailsSheet.show(context, freshFlight);
+      if (fare != null) widget.onSelect(freshFlight, fare);
+    } finally {
+      // Pase lo que pase (incluida una excepción futura), el botón no
+      // puede quedarse con spinner permanente.
+      if (mounted) setState(() => _isLoadingDetail = false);
+    }
   }
 
   String _availabilityMessage(FareModel fare) {
@@ -143,8 +160,8 @@ class _FlightCardState extends State<FlightCard> {
                               Icon(
                                 Icons.airplanemode_active_rounded,
                                 size: 16,
-                                color:
-                                    AppColors.textSecondary.withValues(alpha: 0.9),
+                                color: AppColors.textSecondary
+                                    .withValues(alpha: 0.9),
                               ),
                               const SizedBox(width: AppSpacing.sm),
                               Expanded(
@@ -288,6 +305,9 @@ class _FlightCardState extends State<FlightCard> {
                                   child: CustomButton(
                                     label: 'Ver tarifas',
                                     icon: Icons.arrow_forward_rounded,
+                                    // Spinner mientras se refresca el
+                                    // detalle del vuelo antes de abrir.
+                                    isLoading: _isLoadingDetail,
                                     onPressed: () => _openFareSheet(context),
                                   ),
                                 );

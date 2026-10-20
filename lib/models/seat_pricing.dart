@@ -35,7 +35,7 @@ extension SeatCategoryInfo on SeatCategory {
 /// Única responsable de calcular la categoría/precio de un asiento a
 /// partir de su fila. Es un mapeo puramente por ubicación (no depende
 /// del vuelo ni de si está ocupado), así que tanto [SeatSelector] como
-/// [BookingController] pueden usar esta misma fuente de verdad sin
+/// [TripBookingController] pueden usar esta misma fuente de verdad sin
 /// duplicar la lógica de precios.
 class SeatPricing {
   SeatPricing._();

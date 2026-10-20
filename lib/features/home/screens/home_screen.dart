@@ -21,9 +21,9 @@ import 'package:royal_airlines/shared/widgets/section_title.dart';
 /// Su única responsabilidad respecto al viaje redondo es CONSERVAR
 /// [TripType] y la fecha de regreso al armar [FlightSearchParams] —
 /// no decide el flujo de UI. La bifurcación real entre "Solo ida" y
-/// "Ida y vuelta" (BookingScreen directo vs. LegBookingScreen ->
-/// CheckoutScreen) vive en [FlightsScreen] y su cadena de pantallas
-/// (ver trip_booking_controller.dart, leg_booking_screen.dart,
+/// "Ida y vuelta" (LegBookingScreen -> CheckoutScreen) vive en
+/// [FlightsScreen] y su cadena de pantallas (ver
+/// trip_booking_controller.dart, leg_booking_screen.dart,
 /// checkout_screen.dart).
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});

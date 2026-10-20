@@ -7,6 +7,7 @@ import 'package:royal_airlines/core/theme/app_spacing.dart';
 import 'package:royal_airlines/core/utils/validators.dart';
 import 'package:royal_airlines/features/auth/controller/auth_controller.dart';
 import 'package:royal_airlines/features/auth/widgets/social_login_buttons.dart';
+import 'package:royal_airlines/services/auth_service.dart';
 import 'package:royal_airlines/shared/widgets/custom_button.dart';
 import 'package:royal_airlines/shared/widgets/custom_textfield.dart';
 
@@ -108,14 +109,22 @@ class _LoginFormState extends State<LoginForm> {
                   label: 'Enviar instrucciones',
                   onPressed: () async {
                     if (!formKey.currentState!.validate()) return;
-                    await context.read<AuthController>().requestPasswordReset(
-                          email: resetEmailController.text,
-                        );
-                    if (!context.mounted) return;
+                    try {
+                      await context.read<AuthController>().requestPasswordReset(
+                            email: resetEmailController.text,
+                          );
+                    } on AuthException catch (e) {
+                      if (!sheetContext.mounted) return;
+                      ScaffoldMessenger.of(sheetContext).showSnackBar(SnackBar(
+                          content: Text(e.message),
+                          backgroundColor: AppColors.error));
+                      return;
+                    }
+                    if (!sheetContext.mounted) return;
                     Navigator.of(sheetContext).pop();
                     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
                         content: Text(
-                            'Si el correo existe, recibirás instrucciones (simulado).'),
+                            'Si el correo existe, recibirás instrucciones para restablecer tu contraseña.'),
                         backgroundColor: AppColors.primary));
                   },
                 ),
@@ -125,16 +134,6 @@ class _LoginFormState extends State<LoginForm> {
         );
       },
     ).whenComplete(resetEmailController.dispose);
-  }
-
-  Future<void> _handleSocialLogin(
-      BuildContext context, AuthController auth, String provider) async {
-    FocusScope.of(context).unfocus();
-    await auth.loginWithProvider(provider);
-    if (!context.mounted) return;
-    if (auth.isAuthenticated) {
-      Navigator.of(context).pushReplacementNamed(AppRoutes.main);
-    }
   }
 
   @override
@@ -173,6 +172,11 @@ class _LoginFormState extends State<LoginForm> {
                   label: 'Iniciar sesión',
                   isLoading: auth.isLoading,
                   onPressed: () => _handleLogin(auth)),
+              const SizedBox(height: AppSpacing.xl),
+              SocialLoginButtons(
+                onSuccess: () =>
+                    Navigator.of(context).pushReplacementNamed(AppRoutes.main),
+              ),
               const SizedBox(height: AppSpacing.lg),
               Center(
                 child: TextButton(
@@ -185,15 +189,7 @@ class _LoginFormState extends State<LoginForm> {
                           decoration: TextDecoration.underline)),
                 ),
               ),
-              const SizedBox(height: AppSpacing.md + 2),
-              const _DividerWithText(text: 'O continúa con'),
-              const SizedBox(height: AppSpacing.xl),
-              SocialLoginButtons(
-                  onGooglePressed: () =>
-                      _handleSocialLogin(context, auth, 'Google'),
-                  onApplePressed: () =>
-                      _handleSocialLogin(context, auth, 'Apple')),
-              const SizedBox(height: AppSpacing.xxxl),
+              const SizedBox(height: AppSpacing.xl + 4),
               const _RegisterLink(),
             ],
           ),
@@ -285,28 +281,6 @@ class _RememberAndForgotRow extends StatelessWidget {
                     color: AppColors.primary)),
           ),
         ),
-      ],
-    );
-  }
-}
-
-class _DividerWithText extends StatelessWidget {
-  final String text;
-  const _DividerWithText({required this.text});
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        const Expanded(child: Divider(color: AppColors.divider)),
-        Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 13),
-            child: Text(text,
-                style: const TextStyle(
-                    fontSize: 11.5,
-                    color: AppColors.textTertiary,
-                    fontWeight: FontWeight.w600))),
-        const Expanded(child: Divider(color: AppColors.divider)),
       ],
     );
   }

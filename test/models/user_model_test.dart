@@ -4,7 +4,8 @@ import 'package:royal_airlines/models/user_model.dart';
 /// Pruebas de [UserModel]: serialización JSON y `copyWith`.
 void main() {
   group('UserModel', () {
-    test('fromJson construye un usuario a partir de la respuesta del backend', () {
+    test('fromJson construye un usuario a partir de la respuesta del backend',
+        () {
       final user = UserModel.fromJson({
         'id': 'u1',
         'fullName': 'Ana Torres',

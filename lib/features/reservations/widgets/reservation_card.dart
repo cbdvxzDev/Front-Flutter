@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:royal_airlines/core/animations/app_motion.dart';
 import 'package:royal_airlines/core/theme/app_colors.dart';
 import 'package:royal_airlines/core/theme/app_spacing.dart';
@@ -30,7 +30,8 @@ class _ReservationCardState extends State<ReservationCard> {
 
   ReservationModel get reservation => widget.reservation;
 
-  bool get _isUpcoming => reservation.flight.departureTime.isAfter(DateTime.now());
+  bool get _isUpcoming =>
+      reservation.flight.departureTime.isAfter(DateTime.now());
 
   String _formatDate(DateTime date) {
     const months = [
@@ -158,7 +159,8 @@ class _ReservationCardState extends State<ReservationCard> {
                                               AppSpacing.radiusMd,
                                             ),
                                             border: Border.all(
-                                              color: Colors.white.withValues(alpha: 0.12),
+                                              color: Colors.white
+                                                  .withValues(alpha: 0.12),
                                             ),
                                           ),
                                           child: const Icon(
@@ -169,7 +171,8 @@ class _ReservationCardState extends State<ReservationCard> {
                                         ),
                                         const SizedBox(width: AppSpacing.md),
                                         Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
                                           children: [
                                             const Text(
                                               'CÓDIGO DE RESERVA',
@@ -180,7 +183,8 @@ class _ReservationCardState extends State<ReservationCard> {
                                                 color: AppColors.goldLight,
                                               ),
                                             ),
-                                            const SizedBox(height: AppSpacing.xs),
+                                            const SizedBox(
+                                                height: AppSpacing.xs),
                                             Text(
                                               reservation.confirmationCode,
                                               style: const TextStyle(
@@ -226,12 +230,16 @@ class _ReservationCardState extends State<ReservationCard> {
                                             Container(
                                               height: 2,
                                               decoration: BoxDecoration(
-                                                borderRadius: BorderRadius.circular(999),
+                                                borderRadius:
+                                                    BorderRadius.circular(999),
                                                 gradient: LinearGradient(
                                                   colors: [
-                                                    Colors.white.withValues(alpha: 0),
-                                                    Colors.white.withValues(alpha: 0.9),
-                                                    Colors.white.withValues(alpha: 0),
+                                                    Colors.white
+                                                        .withValues(alpha: 0),
+                                                    Colors.white
+                                                        .withValues(alpha: 0.9),
+                                                    Colors.white
+                                                        .withValues(alpha: 0),
                                                   ],
                                                 ),
                                               ),
@@ -243,7 +251,8 @@ class _ReservationCardState extends State<ReservationCard> {
                                                 color: AppColors.glassOverlay,
                                                 shape: BoxShape.circle,
                                                 border: Border.all(
-                                                  color: Colors.white.withValues(alpha: 0.12),
+                                                  color: Colors.white
+                                                      .withValues(alpha: 0.12),
                                                 ),
                                               ),
                                               child: const Icon(
@@ -258,7 +267,8 @@ class _ReservationCardState extends State<ReservationCard> {
                                         Text(
                                           flight.stopsLabel,
                                           style: TextStyle(
-                                            color: AppColors.textOnPrimary.withValues(alpha: 0.78),
+                                            color: AppColors.textOnPrimary
+                                                .withValues(alpha: 0.78),
                                             fontSize: 11,
                                             fontWeight: FontWeight.w600,
                                           ),
@@ -348,7 +358,8 @@ class _ReservationCardState extends State<ReservationCard> {
                                     child: _InfoTile(
                                       icon: Icons.people_alt_rounded,
                                       label: 'Pasajeros',
-                                      value: '${reservation.passengers.length} viajero(s)',
+                                      value:
+                                          '${reservation.passengers.length} viajero(s)',
                                     ),
                                   ),
                                   const SizedBox(width: AppSpacing.md),
@@ -371,9 +382,11 @@ class _ReservationCardState extends State<ReservationCard> {
                                       AppColors.surface,
                                     ],
                                   ),
-                                  borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                                  borderRadius: BorderRadius.circular(
+                                      AppSpacing.radiusMd),
                                   border: Border.all(
-                                    color: AppColors.gold.withValues(alpha: 0.24),
+                                    color:
+                                        AppColors.gold.withValues(alpha: 0.24),
                                   ),
                                 ),
                                 child: Row(
@@ -396,7 +409,8 @@ class _ReservationCardState extends State<ReservationCard> {
                                     const SizedBox(width: AppSpacing.md),
                                     Expanded(
                                       child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
                                         children: [
                                           const Text(
                                             'Total pagado',
@@ -408,7 +422,8 @@ class _ReservationCardState extends State<ReservationCard> {
                                           ),
                                           const SizedBox(height: AppSpacing.xs),
                                           Text(
-                                            CurrencyFormatter.cop(reservation.totalPrice),
+                                            CurrencyFormatter.cop(
+                                                reservation.totalPrice),
                                             style: const TextStyle(
                                               color: AppColors.primary,
                                               fontSize: 18,
@@ -421,7 +436,8 @@ class _ReservationCardState extends State<ReservationCard> {
                                     Icon(
                                       Icons.arrow_forward_ios_rounded,
                                       size: 14,
-                                      color: AppColors.primary.withValues(alpha: 0.45),
+                                      color: AppColors.primary
+                                          .withValues(alpha: 0.45),
                                     ),
                                   ],
                                 ),
@@ -759,7 +775,8 @@ class _ActionButton extends StatelessWidget {
               Text(
                 label,
                 style: TextStyle(
-                  color: isPrimary ? AppColors.textOnPrimary : AppColors.primary,
+                  color:
+                      isPrimary ? AppColors.textOnPrimary : AppColors.primary,
                   fontSize: 13.5,
                   fontWeight: FontWeight.w800,
                 ),

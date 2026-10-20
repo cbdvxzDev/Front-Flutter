@@ -1,5 +1,4 @@
 import 'package:flutter/foundation.dart';
-import 'package:royal_airlines/core/config/app_config.dart';
 import 'package:royal_airlines/models/user_model.dart';
 import 'package:royal_airlines/services/auth_service.dart';
 import 'package:royal_airlines/services/session_storage.dart';
@@ -41,6 +40,12 @@ class AuthController extends ChangeNotifier {
   ProfileUpdateStatus _profileStatus = ProfileUpdateStatus.idle;
   String? _profileErrorMessage;
 
+  /// Estado del login social (Google/Apple). Usa flag propios para no
+  /// pisar el banner de error del login con correo ni el del registro:
+  /// el error social se muestra junto a los botones sociales.
+  bool _isSocialLoading = false;
+  String? _socialErrorMessage;
+
   /// `true` mientras se está comprobando si hay una sesión guardada al
   /// arrancar la app. Evita parpadeos de UI que
   /// asuman "no autenticado" antes de terminar de leer el storage.
@@ -64,6 +69,9 @@ class AuthController extends ChangeNotifier {
   String? get profileErrorMessage => _profileErrorMessage;
   bool get isProfileLoading => _profileStatus == ProfileUpdateStatus.loading;
 
+  bool get isSocialLoading => _isSocialLoading;
+  String? get socialErrorMessage => _socialErrorMessage;
+
   void toggleRememberMe(bool value) {
     _rememberMe = value;
     notifyListeners();
@@ -78,28 +86,53 @@ class AuthController extends ChangeNotifier {
   /// UNA vez al arrancar la app, antes de mostrar la pantalla inicial.
   /// Si hay un usuario guardado, la app entra directo sin pedir login;
   /// si no, el flujo normal (Login) continúa igual.
+  ///
+  /// Se valida contra el backend (`GET /auth/me`) con el token guardado:
+  /// - Si el backend responde 401 (token expirado/revocado), se borra la
+  ///   sesión guardada y se pide login de nuevo.
+  /// - Si el backend no responde (caído o sin internet), se conserva la
+  ///   sesión guardada para no dejar al usuario fuera de la app por una
+  ///   falla del servidor; los endpoints protegidos mostrarán su propio
+  ///   error cuando intenten conectarse.
   Future<void> tryRestoreSession() async {
-    final savedUser = await _sessionStorage.loadUser();
-    if (savedUser != null) {
-      if (!AppConfig.useMockApi) {
+    // Todo el proceso va en try/finally: si loadUser o el parseo del
+    // perfil fallan con algo inesperado (no AuthException), la app DEBE
+    // terminar el arranque — dejar _isRestoringSession en true sería
+    // un spinner infinito en el AuthGate.
+    try {
+      final savedUser = await _sessionStorage.loadUser();
+      if (savedUser != null) {
         try {
           _currentUser = await _authService.getProfile();
           _status = AuthStatus.success;
           _isGuest = false;
-        } on AuthException {
-          await _sessionStorage.clear();
+        } on AuthException catch (e) {
+          if (e.statusCode == 401) {
+            await _sessionStorage.clear();
+          } else {
+            _currentUser = savedUser;
+            _status = AuthStatus.success;
+            _isGuest = false;
+          }
         }
-      } else {
-        _currentUser = savedUser;
-        _status = AuthStatus.success;
-        _isGuest = false;
       }
+    } catch (_) {
+      // Algo inesperó al leer storage o parsear el perfil: se arranca
+      // como sesión nueva en vez de quedarse cargando para siempre.
+      _currentUser = null;
+      _status = AuthStatus.idle;
+    } finally {
+      _isRestoringSession = false;
+      notifyListeners();
     }
-    _isRestoringSession = false;
-    notifyListeners();
   }
 
   Future<void> login({required String email, required String password}) async {
+    // Un solo flujo de autenticación a la vez: si el login social está
+    // en curso, el de correo no arranca (y viceversa vía los guards de
+    // _loginWithSocialProvider), para que dos flujos no se peleen por
+    // _currentUser/_status.
+    if (_isSocialLoading) return;
     _status = AuthStatus.loading;
     _errorMessage = null;
     notifyListeners();
@@ -110,7 +143,7 @@ class AuthController extends ChangeNotifier {
       _status = AuthStatus.success;
       _errorMessage = null;
       _isGuest = false;
-      await _sessionStorage.saveUser(user);
+      await _saveUserQuietly(user);
     } on AuthException catch (e) {
       _status = AuthStatus.error;
       _errorMessage = e.message;
@@ -121,25 +154,16 @@ class AuthController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> loginWithProvider(String provider) async {
-    _status = AuthStatus.loading;
-    _errorMessage = null;
-    notifyListeners();
-
+  /// Persiste el usuario en almacenamiento local. Si eso falla (p. ej.
+  /// preferencias llenas o storage corrupto), el login NO se marca como
+  /// fallido: la sesión en el backend ya existe y echar al usuario por
+  /// un detalle local sería peor que no recordarlo la próxima vez.
+  Future<void> _saveUserQuietly(UserModel user) async {
     try {
-      final user = await _authService.socialLogin(provider: provider);
-      _currentUser = user;
-      _status = AuthStatus.success;
-      _isGuest = false;
       await _sessionStorage.saveUser(user);
-    } on AuthException catch (e) {
-      _status = AuthStatus.error;
-      _errorMessage = e.message;
     } catch (_) {
-      _status = AuthStatus.error;
-      _errorMessage = 'No se pudo iniciar sesión con $provider.';
+      // Se ignora a propósito (ver doc).
     }
-    notifyListeners();
   }
 
   void resetStatus() {
@@ -148,11 +172,59 @@ class AuthController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Login con Google. Al exito guarda la sesión igual que [login]; si
+  /// el usuario cancela el diálogo de Google (devuelve `null`), no pasa
+  /// nada y la UI queda como estaba.
+  Future<void> loginWithGoogle() => _loginWithSocialProvider(
+        () => _authService.signInWithGoogle(),
+      );
+
+  /// Login con Apple. Mismo contrato que [loginWithGoogle].
+  Future<void> loginWithApple() => _loginWithSocialProvider(
+        () => _authService.signInWithApple(),
+      );
+
+  Future<void> _loginWithSocialProvider(
+    Future<UserModel?> Function() signIn,
+  ) async {
+    // Exclusión mutua con el resto de flujos de autenticación: nunca
+    // dos peticiones de sesión en paralelo escribiendo el mismo estado.
+    if (_isSocialLoading ||
+        _status == AuthStatus.loading ||
+        _registerStatus == AuthStatus.loading) {
+      return;
+    }
+    _isSocialLoading = true;
+    _socialErrorMessage = null;
+    notifyListeners();
+
+    try {
+      final user = await signIn();
+      if (user == null) return; // el usuario canceló el diálogo
+      _currentUser = user;
+      _status = AuthStatus.success;
+      _errorMessage = null;
+      _isGuest = false;
+      await _saveUserQuietly(user);
+    } on AuthException catch (e) {
+      // No se toca _status: el banner de login/registro haría
+      // `errorMessage!` y el error social se muestra junto a los
+      // botones, no en ese banner.
+      _socialErrorMessage = e.message;
+    } catch (_) {
+      _socialErrorMessage = 'Ocurrió un error inesperado. Intenta de nuevo.';
+    } finally {
+      _isSocialLoading = false;
+      notifyListeners();
+    }
+  }
+
   Future<void> register({
     required String fullName,
     required String email,
     required String password,
   }) async {
+    if (_isSocialLoading) return;
     _registerStatus = AuthStatus.loading;
     _registerErrorMessage = null;
     notifyListeners();
@@ -166,7 +238,7 @@ class AuthController extends ChangeNotifier {
       _status = AuthStatus.success;
       _errorMessage = null;
       _isGuest = false;
-      await _sessionStorage.saveUser(user);
+      await _saveUserQuietly(user);
     } on AuthException catch (e) {
       _registerStatus = AuthStatus.error;
       _registerErrorMessage = e.message;
@@ -194,7 +266,6 @@ class AuthController extends ChangeNotifier {
 
     try {
       final updated = await _authService.updateProfile(
-        userId: user.id,
         fullName: fullName,
         email: email,
       );
@@ -225,7 +296,6 @@ class AuthController extends ChangeNotifier {
 
     try {
       await _authService.changePassword(
-        userId: user.id,
         currentPassword: currentPassword,
         newPassword: newPassword,
       );
@@ -259,6 +329,14 @@ class AuthController extends ChangeNotifier {
     _status = AuthStatus.idle;
     _errorMessage = null;
     _isGuest = false;
+    // Limpia también errores de flujos anteriores: al volver a la
+    // pantalla de Login no debe reaparecer un error social o de
+    // registro viejo.
+    _socialErrorMessage = null;
+    _registerStatus = AuthStatus.idle;
+    _registerErrorMessage = null;
+    _profileStatus = ProfileUpdateStatus.idle;
+    _profileErrorMessage = null;
     notifyListeners();
   }
 }

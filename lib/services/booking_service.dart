@@ -18,6 +18,7 @@ class BookingService {
     required List<PassengerModel> passengers,
     required String fareType,
     required List<String> seats,
+    Map<String, dynamic>? extras,
   }) async {
     final response = await _client.post(
       ApiEndpoints.bookings,
@@ -27,11 +28,15 @@ class BookingService {
             .map((passenger) => {
                   'fullName': passenger.fullName,
                   'documentNumber': passenger.documentNumber,
-                  'birthDate': passenger.birthDate.toIso8601String(),
+                  // Fecha simple (yyyy-MM-dd) según el contrato: un backend
+                  // con LocalDate estricto rechazaría el ISO datetime.
+                  'birthDate':
+                      passenger.birthDate.toIso8601String().split('T').first,
                 })
             .toList(),
         'fareType': fareType,
         'seats': seats,
+        if (extras != null && extras.isNotEmpty) 'extras': extras,
       },
     );
 

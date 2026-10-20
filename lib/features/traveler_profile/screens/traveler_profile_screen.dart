@@ -5,11 +5,15 @@ import 'package:royal_airlines/core/theme/app_colors.dart';
 import 'package:royal_airlines/core/theme/app_spacing.dart';
 import 'package:royal_airlines/core/theme/app_theme.dart';
 import 'package:royal_airlines/core/utils/currency_formatter.dart';
+import 'package:royal_airlines/features/auth/controller/auth_controller.dart';
+import 'package:royal_airlines/features/recommendations/widgets/recommendations_section.dart';
 import 'package:royal_airlines/features/reservations/repository/reservations_store.dart';
+import 'package:royal_airlines/features/traveler_profile/controller/traveler_preferences_controller.dart';
 import 'package:royal_airlines/features/traveler_profile/controller/traveler_profile_controller.dart';
 import 'package:royal_airlines/features/traveler_profile/widgets/animated_stat_tile.dart';
 import 'package:royal_airlines/features/traveler_profile/widgets/archetype_badge.dart';
 import 'package:royal_airlines/features/traveler_profile/widgets/community_comparison_card.dart';
+import 'package:royal_airlines/features/traveler_profile/widgets/preferences_status_card.dart';
 import 'package:royal_airlines/models/traveler_profile_model.dart';
 import 'package:royal_airlines/shared/widgets/custom_button.dart';
 import 'package:royal_airlines/shared/widgets/fade_slide_in.dart';
@@ -33,11 +37,20 @@ class TravelerProfileScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Las preferencias se guardan POR USUARIO: el id viene de la
+    // sesión actual (patrón de ReservationsStore en app.dart). Sin
+    // sesión (invitado), el controller queda inactivo y la sección no
+    // se muestra.
+    final userId = context.read<AuthController>().currentUser?.id ?? '';
+
     return ChangeNotifierProvider(
       create: (context) => TravelerProfileController(
         reservationsStore: context.read<ReservationsStore>(),
       )..loadCommunityInsights(),
-      child: const _TravelerProfileBody(),
+      child: ChangeNotifierProvider(
+        create: (_) => TravelerPreferencesController(userId: userId),
+        child: const _TravelerProfileBody(),
+      ),
     );
   }
 }
@@ -49,6 +62,7 @@ class _TravelerProfileBody extends StatelessWidget {
   Widget build(BuildContext context) {
     final controller = context.watch<TravelerProfileController>();
     final profile = controller.profile;
+    final isAuthenticated = context.watch<AuthController>().isAuthenticated;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -101,39 +115,61 @@ class _TravelerProfileBody extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: AppSpacing.xl),
+                      // Orden de la pestaña "Para ti":
+                      // 1) Recomendaciones (Etapa C, lo último que pidió
+                      //    el profesor) — arriba para que sea lo primero
+                      //    que se vea.
+                      // 2) Preferencias declaradas (Etapa A) — alimentan
+                      //    al motor; si están vacías, la sección de
+                      //    recomendaciones ya muestra el CTA.
+                      // 3) Tu esencia viajera / dashboard / comunidad
+                      //    (minería sobre el historial) — contexto, va
+                      //    al final.
+                      if (isAuthenticated) ...[
+                        const FadeSlideIn(
+                          index: 1,
+                          child: RecommendationsSection(),
+                        ),
+                        const SizedBox(height: AppSpacing.xl),
+                        const FadeSlideIn(
+                          index: 2,
+                          child: PreferencesStatusCard(),
+                        ),
+                        const SizedBox(height: AppSpacing.xl),
+                      ],
                       const FadeSlideIn(
-                        index: 1,
+                        index: 3,
                         child: SectionTitle(title: 'Tu esencia viajera'),
                       ),
                       const SizedBox(height: AppSpacing.lg),
                       FadeSlideIn(
-                        index: 2,
+                        index: 4,
                         child: ArchetypeBadge(archetype: profile.archetype),
                       ),
                       const SizedBox(height: AppSpacing.xl),
                       if (profile.totalTrips == 0)
-                        const FadeSlideIn(index: 3, child: _NoTripsHint())
+                        const FadeSlideIn(index: 5, child: _NoTripsHint())
                       else ...[
                         FadeSlideIn(
-                          index: 3,
+                          index: 5,
                           child: _ProfileHighlights(profile: profile),
                         ),
                         const SizedBox(height: AppSpacing.xxl),
                         const FadeSlideIn(
-                          index: 4,
+                          index: 6,
                           child: SectionTitle(title: 'Tu dashboard personal'),
                         ),
                         const SizedBox(height: AppSpacing.lg),
-                        _StatsGrid(profile: profile, startIndex: 5),
+                        _StatsGrid(profile: profile, startIndex: 7),
                         const SizedBox(height: AppSpacing.xxl),
                         const FadeSlideIn(
-                          index: 9,
+                          index: 11,
                           child: SectionTitle(
                               title: 'Comparación con la comunidad'),
                         ),
                         const SizedBox(height: AppSpacing.lg),
                         FadeSlideIn(
-                          index: 10,
+                          index: 12,
                           child: _CommunitySection(
                             controller: controller,
                             userTrips: profile.totalTrips,

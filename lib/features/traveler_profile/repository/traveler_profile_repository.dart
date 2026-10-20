@@ -1,4 +1,3 @@
-import 'package:royal_airlines/core/config/app_config.dart';
 import 'package:royal_airlines/models/reservation_model.dart';
 import 'package:royal_airlines/models/travel_class.dart';
 import 'package:royal_airlines/models/traveler_profile_model.dart';
@@ -13,9 +12,8 @@ import 'package:royal_airlines/services/community_insights_service.dart';
 /// memoria dentro de `ReservationsStore` tras el login.
 ///
 /// [fetchCommunityInsights] sí es la mitad del módulo que llama al
-/// backend real (o al mock, según [AppConfig.useMockApi]): comparar al
-/// usuario contra el resto de la comunidad requiere datos agregados que
-/// Flutter no tiene localmente.
+/// backend real: comparar al usuario contra el resto de la comunidad
+/// requiere datos agregados que Flutter no tiene localmente.
 class TravelerProfileRepository {
   TravelerProfileRepository({CommunityInsightsService? insightsService})
       : _insightsService = insightsService ?? CommunityInsightsService();
@@ -160,18 +158,9 @@ class TravelerProfileRepository {
     return counts.entries.reduce((a, b) => a.value >= b.value ? a : b).key;
   }
 
-  /// Trae la comparación con la comunidad. En modo mock devuelve valores
-  /// de ejemplo consistentes con el mock de vuelos; con backend real
-  /// llama a `GET /insights/community` vía [CommunityInsightsService].
-  Future<CommunityInsights> fetchCommunityInsights() async {
-    if (AppConfig.useMockApi) {
-      await Future.delayed(const Duration(milliseconds: 500));
-      return const CommunityInsights(
-        averageTripsPerUser: 3.4,
-        tripsPercentile: 0.72,
-        trendingDestinationCity: 'Cartagena',
-      );
-    }
+  /// Trae la comparación con la comunidad desde el backend real
+  /// (`GET /insights/community` vía [CommunityInsightsService]).
+  Future<CommunityInsights> fetchCommunityInsights() {
     return _insightsService.fetchCommunityInsights();
   }
 }

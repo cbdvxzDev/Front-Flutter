@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:royal_airlines/core/theme/app_colors.dart';
 import 'package:royal_airlines/core/theme/app_spacing.dart';
 import 'package:royal_airlines/core/theme/app_theme.dart';
@@ -201,9 +201,8 @@ class _BirthDateField extends StatelessWidget {
                   Icon(
                     Icons.cake_outlined,
                     size: 19,
-                    color: hasValue
-                        ? AppColors.primary
-                        : AppColors.textSecondary,
+                    color:
+                        hasValue ? AppColors.primary : AppColors.textSecondary,
                   ),
                   const SizedBox(width: AppSpacing.md),
                   Expanded(

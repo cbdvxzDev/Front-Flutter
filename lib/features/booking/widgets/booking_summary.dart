@@ -3,7 +3,7 @@ import 'package:royal_airlines/core/theme/app_colors.dart';
 import 'package:royal_airlines/core/theme/app_spacing.dart';
 import 'package:royal_airlines/core/theme/app_theme.dart';
 import 'package:royal_airlines/core/utils/currency_formatter.dart';
-import 'package:royal_airlines/features/booking/controller/booking_controller.dart';
+import 'package:royal_airlines/features/booking/widgets/baggage_option.dart';
 import 'package:royal_airlines/models/flight_model.dart';
 import 'package:royal_airlines/models/travel_class.dart';
 import 'package:royal_airlines/shared/widgets/fade_slide_in.dart';

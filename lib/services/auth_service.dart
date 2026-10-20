@@ -1,148 +1,62 @@
-import 'dart:convert';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:royal_airlines/core/config/app_config.dart';
 import 'package:royal_airlines/core/network/api_client.dart';
 import 'package:royal_airlines/core/network/api_contracts.dart';
 import 'package:royal_airlines/models/user_model.dart';
 import 'package:royal_airlines/services/session_storage.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 
 /// Excepción específica de autenticación, para que el controller pueda
 /// distinguir "credenciales inválidas" de un error inesperado.
 class AuthException implements Exception {
+  const AuthException(this.message, {this.statusCode});
+
   final String message;
-  const AuthException(this.message);
+
+  /// Código HTTP de la respuesta, cuando el error vino del backend
+  /// (por ejemplo 401 para credenciales inválidas o token expirado).
+  /// Permite al controller decidir si debe cerrar sesión o solo mostrar
+  /// el mensaje.
+  final int? statusCode;
 
   @override
   String toString() => message;
 }
 
-/// _RegisteredUser
-/// ---------------
-/// Par usuario + contraseña guardado en la "base de datos" en memoria.
-/// Privado del archivo: el resto de la app nunca ve la contraseña,
-/// solo [UserModel].
-class _RegisteredUser {
-  final UserModel user;
-  final String password;
-
-  _RegisteredUser({required this.user, required this.password});
-}
-
 /// AuthService
 /// -----------
-/// Única responsable de "hablar" con la fuente de datos de autenticación.
-/// Mock local — pero a diferencia de una versión anterior que solo
-/// verificaba un usuario hardcodeado, esta SÍ persiste los usuarios que
-/// se registran en una lista en memoria ([_registeredUsers]), para que
-/// el ciclo completo registro -> logout -> login funcione de extremo a
-/// extremo dentro de una misma sesión de la app.
-///
-/// "En memoria" significa que la lista se reinicia si la app se cierra
-/// por completo (hot restart, cerrar la app) — eso es esperado en un
-/// mock sin backend real; el día que exista uno, solo este archivo
-/// cambia.
+/// Única responsable de "hablar" con el backend de autenticación
+/// (Spring Boot en `localhost:8080`). No hay datos de usuarios ni
+/// contraseñas en el frontend: todo vive en MongoDB detrás del backend,
+/// y aquí solo se hacen peticiones HTTP y se parsean las respuestas.
 class AuthService {
   AuthService({ApiClient? apiClient}) : _apiClient = apiClient ?? ApiClient();
 
   final ApiClient _apiClient;
   final SessionStorage _sessionStorage = SessionStorage();
-  static const String _demoEmail = 'demo@royalairlines.com';
-  static const String _demoPassword = 'Demo2026!';
-
-  /// "Base de datos" en memoria de usuarios registrados durante esta
-  /// sesión de la app. Se inicializa con una cuenta de ejemplo
-  /// (demo@royalairlines.com / Demo2026!) para poder probar login sin
-  /// depender de un backend real.
-  final List<_RegisteredUser> _registeredUsers = [
-    _RegisteredUser(
-      user: const UserModel(
-        id: 'usr_001',
-        fullName: 'Alejandro Torres',
-        email: _demoEmail,
-        avatarUrl: null,
-      ),
-      password: _demoPassword,
-    ),
-  ];
-  bool _loaded = false;
-
-  Future<void> _ensureLoaded() async {
-    if (_loaded) return;
-    final prefs = await SharedPreferences.getInstance();
-    final savedUsers = prefs.getStringList('registered_users') ?? [];
-    for (final encoded in savedUsers) {
-      final data = jsonDecode(encoded) as Map<String, dynamic>;
-      final user = UserModel.fromJson(data['user'] as Map<String, dynamic>);
-      _registeredUsers.add(_RegisteredUser(
-        user: user,
-        password: data['password'] as String,
-      ));
-    }
-    _loaded = true;
-  }
-
-  Future<void> _saveRegisteredUsers() async {
-    final prefs = await SharedPreferences.getInstance();
-    final customUsers = _registeredUsers
-        .where((entry) => entry.user.id != 'usr_001')
-        .map((entry) => jsonEncode({
-              'user': entry.user.toJson(),
-              'password': entry.password,
-            }))
-        .toList();
-    await prefs.setStringList('registered_users', customUsers);
-  }
 
   Future<UserModel> login(
       {required String email, required String password}) async {
-    if (!AppConfig.useMockApi) {
+    try {
       final response = await _apiClient.post(
         ApiEndpoints.login,
         body: {'email': email.trim(), 'password': password},
       );
+      // Primero validar/parsear la respuesta; el token solo se guarda
+      // si el usuario también es válido (evita tokens huérfanos).
+      final user = _userFromResponse(response);
       await _saveTokenFromResponse(response);
-      return _userFromResponse(response);
+      return user;
+    } on ApiException catch (e) {
+      // Errores 4xx/5xx del backend (credenciales inválidas, cuenta
+      // bloqueada, caída del servidor) se traducen al único tipo que
+      // el controller sabe mostrar en la UI.
+      throw AuthException(e.message, statusCode: e.statusCode);
     }
-
-    await _ensureLoaded();
-    await Future.delayed(const Duration(milliseconds: 900));
-
-    final normalizedEmail = email.trim().toLowerCase();
-
-    // Busca entre TODOS los usuarios registrados (demo + los que se
-    // hayan creado con register()), no solo contra un correo fijo.
-    final match = _registeredUsers.where(
-      (entry) =>
-          entry.user.email == normalizedEmail && entry.password == password,
-    );
-
-    if (match.isEmpty) {
-      throw const AuthException('Correo o contraseña incorrectos');
-    }
-
-    return match.first.user;
-  }
-
-  Future<UserModel> socialLogin({required String provider}) async {
-    await _ensureLoaded();
-    await Future.delayed(const Duration(milliseconds: 700));
-
-    final email = '${provider.toLowerCase()}@royalairlines.com';
-    final existing = _registeredUsers.where(
-      (entry) => entry.user.email == email,
-    );
-    if (existing.isNotEmpty) return existing.first.user;
-
-    final user = UserModel(
-      id: 'social_${provider.toLowerCase()}',
-      fullName: 'Usuario de $provider',
-      email: email,
-      avatarUrl: null,
-    );
-    _registeredUsers.add(_RegisteredUser(user: user, password: 'social'));
-    await _saveRegisteredUsers();
-    return user;
   }
 
   Future<UserModel> register({
@@ -150,7 +64,7 @@ class AuthService {
     required String email,
     required String password,
   }) async {
-    if (!AppConfig.useMockApi) {
+    try {
       final response = await _apiClient.post(
         ApiEndpoints.register,
         body: {
@@ -159,48 +73,261 @@ class AuthService {
           'password': password,
         },
       );
+      final user = _userFromResponse(response);
       await _saveTokenFromResponse(response);
-      return _userFromResponse(response);
+      return user;
+    } on ApiException catch (e) {
+      throw AuthException(e.message, statusCode: e.statusCode);
     }
-
-    await _ensureLoaded();
-    await Future.delayed(const Duration(milliseconds: 1100));
-
-    final normalizedEmail = email.trim().toLowerCase();
-
-    final bool emailTaken =
-        _registeredUsers.any((entry) => entry.user.email == normalizedEmail);
-    if (emailTaken) {
-      throw const AuthException('Ese correo ya está registrado');
-    }
-
-    final newUser = UserModel(
-      id: 'usr_${DateTime.now().millisecondsSinceEpoch}',
-      fullName: fullName.trim(),
-      email: normalizedEmail,
-      avatarUrl: null,
-    );
-
-    // Aquí está la corrección clave: el usuario nuevo se GUARDA en la
-    // lista, para que un login posterior con las mismas credenciales
-    // lo encuentre.
-    _registeredUsers.add(_RegisteredUser(user: newUser, password: password));
-    await _saveRegisteredUsers();
-
-    return newUser;
   }
 
-  UserModel _userFromResponse(Map<String, dynamic> response) {
-    final data = response['data'];
-    if (data is! Map<String, dynamic>) {
-      throw const AuthException('La respuesta de autenticación no es válida');
+  Future<UserModel> getProfile() async {
+    try {
+      final response = await _apiClient.get(ApiEndpoints.profile);
+      return _userFromResponse(response);
+    } on ApiException catch (e) {
+      throw AuthException(e.message, statusCode: e.statusCode);
+    }
+  }
+
+  /// Actualiza nombre/correo del usuario autenticado
+  /// (`PUT /auth/me`).
+  Future<UserModel> updateProfile({
+    required String fullName,
+    required String email,
+  }) async {
+    try {
+      final response = await _apiClient.put(
+        ApiEndpoints.profile,
+        body: {
+          'fullName': fullName.trim(),
+          'email': email.trim(),
+        },
+      );
+      return _userFromResponse(response);
+    } on ApiException catch (e) {
+      throw AuthException(e.message, statusCode: e.statusCode);
+    }
+  }
+
+  /// Cambia la contraseña del usuario autenticado
+  /// (`POST /auth/change-password`).
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    try {
+      await _apiClient.post(
+        ApiEndpoints.changePassword,
+        body: {
+          'currentPassword': currentPassword,
+          'newPassword': newPassword,
+        },
+      );
+    } on ApiException catch (e) {
+      throw AuthException(e.message, statusCode: e.statusCode);
+    }
+  }
+
+  /// Pide al backend enviar instrucciones de recuperación a [email]
+  /// (`POST /auth/forgot-password`). El backend siempre responde con
+  /// éxito aunque el correo no exista (práctica de seguridad estándar
+  /// para no filtrar qué correos están registrados).
+  Future<void> requestPasswordReset({required String email}) async {
+    try {
+      await _apiClient.post(
+        ApiEndpoints.forgotPassword,
+        body: {'email': email.trim()},
+      );
+    } on ApiException catch (e) {
+      throw AuthException(e.message, statusCode: e.statusCode);
+    }
+  }
+
+  Future<void> logout() async {
+    await _sessionStorage.clear();
+  }
+
+  /// Login con Google (`google_sign_in` → `POST /auth/google`).
+  ///
+  /// Devuelve `null` si el usuario CANCELÓ el diálogo de Google (no es
+  /// un error, la UI no debe mostrar nada). En cualquier otro fallo lanza
+  /// [AuthException].
+  Future<UserModel?> signInWithGoogle() async {
+    try {
+      final google = GoogleSignIn.instance;
+      // initialize() debe llamarse UNA sola vez antes de authenticate().
+      if (!_googleInitialized) {
+        await google.initialize(
+          serverClientId: AppConfig.googleWebClientId.isEmpty
+              ? null
+              : AppConfig.googleWebClientId,
+        );
+        _googleInitialized = true;
+      }
+      final account = await google.authenticate();
+      final idToken = account.authentication.idToken;
+      if (idToken == null || idToken.isEmpty) {
+        throw const AuthException(
+          'Google no devolvió un token de identidad válido',
+        );
+      }
+      return completeSocialLogin(
+        endpoint: ApiEndpoints.authGoogle,
+        identityToken: idToken,
+      );
+    } on GoogleSignInException catch (e) {
+      if (e.code == GoogleSignInExceptionCode.canceled) return null;
+      throw AuthException(_googleErrorMessage(e.code));
+    } on MissingPluginException {
+      // Plataformas sin plugin (por ejemplo Windows desktop): el botón
+      // existe en la UI, pero el flujo solo corre en Android/iOS/Web.
+      throw const AuthException(
+        'Google Sign-In no está disponible en esta plataforma. '
+        'Inicia sesión con tu correo y contraseña.',
+      );
+    } on PlatformException {
+      // Google rechaza el init cuando falta el Client ID (firma SHA-1
+      // mal configurada o sin --dart-define=GOOGLE_WEB_CLIENT_ID).
+      // Mensaje claro en vez del "developer error" críptico nativo.
+      throw const AuthException(
+        'Google Sign-In no está configurado en esta app. '
+        'Revisa el Client ID de Google Cloud.',
+      );
+    } on AuthException {
+      rethrow;
+    } catch (_) {
+      throw const AuthException(
+        'No se pudo conectar con Google. Intenta de nuevo.',
+      );
+    }
+  }
+
+  /// Login con Apple (`sign_in_with_apple` → `POST /auth/apple`).
+  ///
+  /// Devuelve `null` si el usuario canceló. En Android/iOS el flujo
+  /// corre en una pestaña/ventana del navegador de Apple.
+  Future<UserModel?> signInWithApple() async {
+    // En Android el plugin exige WebAuthenticationOptions (Services ID
+    // + redirectUri del portal de Apple Developer). Sin ellos el plugin
+    // lanza un error críptico, así que se valida ANTES con un mensaje
+    // claro. `!kIsWeb &&` evita evaluar Platform (de dart:io) en web.
+    if (_isAndroid &&
+        (AppConfig.appleServicesId.isEmpty ||
+            AppConfig.appleRedirectUri.isEmpty)) {
+      throw const AuthException(
+        'Apple Sign-In no está configurado en esta app. '
+        'Revisa el Services ID y el redirect URI de Apple Developer.',
+      );
     }
 
-    final user = data['user'];
-    if (user is! Map<String, dynamic>) {
-      throw const AuthException('La respuesta no contiene el usuario');
+    try {
+      final credential = await SignInWithApple.getAppleIDCredential(
+        scopes: [
+          AppleIDAuthorizationScopes.email,
+          AppleIDAuthorizationScopes.fullName,
+        ],
+        webAuthenticationOptions: _isAndroid
+            ? WebAuthenticationOptions(
+                clientId: AppConfig.appleServicesId,
+                redirectUri: Uri.parse(AppConfig.appleRedirectUri),
+              )
+            : null,
+      );
+      final identityToken = credential.identityToken;
+      if (identityToken == null || identityToken.isEmpty) {
+        throw const AuthException(
+          'Apple no devolvió un token de identidad válido',
+        );
+      }
+      // Apple solo envía el nombre en la PRIMERA autorización; después
+      // devuelve null y la app conserva el nombre guardado en el backend.
+      final fullName = [
+        credential.givenName,
+        credential.familyName,
+      ].whereType<String>().join(' ').trim();
+      return completeSocialLogin(
+        endpoint: ApiEndpoints.authApple,
+        identityToken: identityToken,
+        fullName: fullName.isEmpty ? null : fullName,
+      );
+    } on SignInWithAppleAuthorizationException catch (e) {
+      if (e.code == AuthorizationErrorCode.canceled) return null;
+      throw AuthException(_appleErrorMessage(e.code));
+    } on SignInWithAppleNotSupportedException {
+      throw const AuthException(
+        'Apple Sign-In no está disponible en esta plataforma.',
+      );
+    } on MissingPluginException {
+      throw const AuthException(
+        'Apple Sign-In no está disponible en esta plataforma. '
+        'Inicia sesión con tu correo y contraseña.',
+      );
+    } on AuthException {
+      rethrow;
+    } catch (_) {
+      throw const AuthException(
+        'No se pudo conectar con Apple. Intenta de nuevo.',
+      );
     }
-    return UserModel.fromJson(user);
+  }
+
+  /// Completa un login social enviando el JWT del proveedor al backend
+  /// (`POST /auth/google` o `POST /auth/apple`) y guarda la sesión con
+  /// la misma mecánica que [login]. El backend — no el frontend — es el
+  /// que verifica el token con las llaves públicas del proveedor.
+  ///
+  /// Público para tests (permite validar el contrato HTTP sin ejecutar
+  /// el diálogo nativo de Google/Apple).
+  Future<UserModel> completeSocialLogin({
+    required String endpoint,
+    required String identityToken,
+    String? fullName,
+  }) async {
+    try {
+      final response = await _apiClient.post(
+        endpoint,
+        body: {
+          'identityToken': identityToken,
+          if (fullName != null && fullName.isNotEmpty) 'fullName': fullName,
+        },
+      );
+      final user = _userFromResponse(response);
+      await _saveTokenFromResponse(response);
+      return user;
+    } on ApiException catch (e) {
+      throw AuthException(e.message, statusCode: e.statusCode);
+    }
+  }
+
+  bool _googleInitialized = false;
+
+  /// true solo en el APK/empaquetado Android (evita evaluar `Platform`
+  /// de dart:io en web, donde lanzaría UnsupportedError).
+  bool get _isAndroid => !kIsWeb && Platform.isAndroid;
+
+  String _googleErrorMessage(GoogleSignInExceptionCode code) {
+    switch (code) {
+      case GoogleSignInExceptionCode.clientConfigurationError:
+      case GoogleSignInExceptionCode.providerConfigurationError:
+        return 'Google Sign-In no está configurado en esta app. '
+            'Revisa el Client ID de Google Cloud.';
+      case GoogleSignInExceptionCode.uiUnavailable:
+        return 'No se pudo mostrar el diálogo de Google.';
+      default:
+        return 'No se pudo iniciar sesión con Google. Intenta de nuevo.';
+    }
+  }
+
+  String _appleErrorMessage(AuthorizationErrorCode code) {
+    switch (code) {
+      case AuthorizationErrorCode.failed:
+        return 'Apple no pudo completar el inicio de sesión.';
+      case AuthorizationErrorCode.notHandled:
+      case AuthorizationErrorCode.unknown:
+      default:
+        return 'No se pudo iniciar sesión con Apple. Intenta de nuevo.';
+    }
   }
 
   Future<void> _saveTokenFromResponse(Map<String, dynamic> response) async {
@@ -212,110 +339,19 @@ class AuthService {
     await _sessionStorage.saveToken(token);
   }
 
-  Future<UserModel> getProfile() async {
-    final response = await _apiClient.get(ApiEndpoints.profile);
-    return _userFromResponse(response);
-  }
-
-  /// Actualiza nombre/correo del usuario autenticado. Si cambia el
-  /// correo, también actualiza la entrada en [_registeredUsers] para
-  /// que un futuro login use el correo nuevo.
-  Future<UserModel> updateProfile({
-    required String userId,
-    required String fullName,
-    required String email,
-  }) async {
-    if (!AppConfig.useMockApi) {
-      final response = await _apiClient.put(
-        ApiEndpoints.profile,
-        body: {
-          'fullName': fullName.trim(),
-          'email': email.trim(),
-        },
-      );
-      return _userFromResponse(response);
+  /// Tolera las dos formas aceptadas por el contrato: el usuario
+  /// puede venir anidado en `data.user` o directamente en `data`.
+  UserModel _userFromResponse(Map<String, dynamic> response) {
+    final data = response['data'];
+    if (data is! Map<String, dynamic>) {
+      throw const AuthException('La respuesta de autenticación no es válida');
     }
 
-    await _ensureLoaded();
-    await Future.delayed(const Duration(milliseconds: 700));
-
-    final normalizedEmail = email.trim().toLowerCase();
-
-    final emailTakenByOther = _registeredUsers.any(
-      (entry) => entry.user.email == normalizedEmail && entry.user.id != userId,
-    );
-    if (emailTakenByOther) {
-      throw const AuthException('Ese correo ya está en uso por otra cuenta');
+    final nested = data['user'];
+    final source = nested is Map<String, dynamic> ? nested : data;
+    if (source['id'] == null || source['email'] == null) {
+      throw const AuthException('La respuesta no contiene el usuario');
     }
-
-    final index =
-        _registeredUsers.indexWhere((entry) => entry.user.id == userId);
-    if (index == -1) {
-      throw const AuthException('Usuario no encontrado');
-    }
-
-    final updatedUser = _registeredUsers[index].user.copyWith(
-          fullName: fullName.trim(),
-          email: normalizedEmail,
-        );
-
-    _registeredUsers[index] = _RegisteredUser(
-      user: updatedUser,
-      password: _registeredUsers[index].password,
-    );
-    await _saveRegisteredUsers();
-
-    return updatedUser;
-  }
-
-  /// Cambia la contraseña del usuario identificado por [userId]. Antes
-  /// esto solo comparaba contra una contraseña fija; ahora valida y
-  /// actualiza la entrada real del usuario en [_registeredUsers].
-  Future<void> changePassword({
-    required String userId,
-    required String currentPassword,
-    required String newPassword,
-  }) async {
-    if (!AppConfig.useMockApi) {
-      await _apiClient.post(
-        ApiEndpoints.changePassword,
-        body: {
-          'currentPassword': currentPassword,
-          'newPassword': newPassword,
-        },
-      );
-      return;
-    }
-
-    await _ensureLoaded();
-    await Future.delayed(const Duration(milliseconds: 800));
-
-    final index =
-        _registeredUsers.indexWhere((entry) => entry.user.id == userId);
-    if (index == -1) {
-      throw const AuthException('Usuario no encontrado');
-    }
-
-    if (_registeredUsers[index].password != currentPassword) {
-      throw const AuthException('La contraseña actual no es correcta');
-    }
-
-    _registeredUsers[index] = _RegisteredUser(
-      user: _registeredUsers[index].user,
-      password: newPassword,
-    );
-    await _saveRegisteredUsers();
-  }
-
-  /// Envía instrucciones de recuperación a [email]. Mock: siempre
-  /// "tiene éxito" (no revela si el correo existe o no, práctica de
-  /// seguridad estándar para no filtrar qué correos están registrados).
-  Future<void> requestPasswordReset({required String email}) async {
-    await Future.delayed(const Duration(milliseconds: 700));
-  }
-
-  Future<void> logout() async {
-    await _sessionStorage.clear();
-    await Future.delayed(const Duration(milliseconds: 300));
+    return UserModel.fromJson(source);
   }
 }

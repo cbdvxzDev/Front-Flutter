@@ -10,8 +10,7 @@ class BoardingPassCard extends StatelessWidget {
 
   const BoardingPassCard({super.key, required this.reservation});
 
-  String _formatDate(DateTime date) =>
-      '${date.day.toString().padLeft(2, '0')}/'
+  String _formatDate(DateTime date) => '${date.day.toString().padLeft(2, '0')}/'
       '${date.month.toString().padLeft(2, '0')}/${date.year}';
 
   String _formatTime(DateTime time) =>
@@ -352,7 +351,9 @@ class _BoardingStatusChip extends StatelessWidget {
             : AppColors.textOnPrimary.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(999),
         border: Border.all(
-          color: isUpcoming ? AppColors.gold : Colors.white.withValues(alpha: 0.12),
+          color: isUpcoming
+              ? AppColors.gold
+              : Colors.white.withValues(alpha: 0.12),
         ),
       ),
       child: Text(

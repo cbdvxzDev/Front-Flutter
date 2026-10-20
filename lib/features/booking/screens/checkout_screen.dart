@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:royal_airlines/core/network/api_client.dart';
 import 'package:royal_airlines/core/theme/app_colors.dart';
 import 'package:royal_airlines/core/theme/app_spacing.dart';
 import 'package:royal_airlines/core/utils/currency_formatter.dart';
@@ -113,6 +114,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           passengers: passengers,
           payment: payment,
           totalPrice: outbound.totalPrice,
+          extras: outbound.bookingExtras,
         ),
       ];
 
@@ -125,6 +127,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           passengers: passengers,
           payment: payment,
           totalPrice: returnLeg.totalPrice,
+          extras: returnLeg.bookingExtras,
         ));
       }
 
@@ -132,6 +135,18 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       setState(() {
         _isLoading = false;
         _completedReservations = reservations;
+      });
+    } on PaymentException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorMessage = e.message;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorMessage = e.message;
       });
     } catch (_) {
       if (!mounted) return;
@@ -402,7 +417,21 @@ class _RoundTripSuccessViewState extends State<_RoundTripSuccessView> {
 
     return Scaffold(
       backgroundColor: AppColors.background,
+      appBar: AppBar(
+        backgroundColor: AppColors.background,
+        elevation: 0,
+        automaticallyImplyLeading: false,
+        title: const Text(
+          'Confirmación de viaje',
+          style: TextStyle(
+            fontSize: 14.5,
+            fontWeight: FontWeight.w700,
+            color: AppColors.textPrimary,
+          ),
+        ),
+      ),
       body: SafeArea(
+        top: false,
         child: SingleChildScrollView(
           physics: const BouncingScrollPhysics(),
           padding: const EdgeInsets.all(AppSpacing.xxl),

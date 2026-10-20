@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:royal_airlines/core/theme/app_colors.dart';
-import 'package:royal_airlines/features/home/repository/home_repository.dart';
+import 'package:royal_airlines/models/promotion_model.dart';
 
 /// PromotionSlider
 /// ---------------

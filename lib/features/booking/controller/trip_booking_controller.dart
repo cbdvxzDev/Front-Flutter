@@ -1,6 +1,5 @@
 import 'package:flutter/foundation.dart';
-import 'package:royal_airlines/features/booking/controller/booking_controller.dart'
-    show BaggageOption, BaggageOptionInfo;
+import 'package:royal_airlines/features/booking/widgets/baggage_option.dart';
 import 'package:royal_airlines/models/flight_model.dart';
 import 'package:royal_airlines/models/seat_pricing.dart';
 
@@ -8,8 +7,7 @@ import 'package:royal_airlines/models/seat_pricing.dart';
 /// -----------
 /// Identifica en qué tramo del viaje está el usuario cuando el tipo
 /// de viaje es "Ida y vuelta". Para "Solo ida" no se usa — ese flujo
-/// sigue pasando directo por [BookingScreen], sin tocar esta
-/// arquitectura.
+/// usa directamente [TripBookingController] con un solo tramo.
 enum TripLegType { outbound, returnLeg }
 
 /// LegBooking
@@ -51,6 +49,26 @@ class LegBooking {
       fareSubtotal + seatCharge + baggageOption.price + travelExtrasPrice;
 
   bool get hasRequiredSeats => selectedSeats.length == requiredSeatCount;
+
+  /// Desglose de extras enviado en `POST /bookings` para que el backend
+  /// pueda calcular el `totalPrice` definitivo de este tramo.
+  Map<String, dynamic> get bookingExtras => {
+        'selectedSeats': selectedSeats
+            .map((code) => {
+                  'seatCode': code,
+                  'category': SeatPricing.categoryForSeat(code).name,
+                  'price': SeatPricing.categoryForSeat(code).price,
+                })
+            .toList(),
+        'baggage': {
+          'option': baggageOption.name,
+          'price': baggageOption.price,
+        },
+        'services': [
+          if (travelInsurance) {'name': 'travelInsurance', 'price': 25000},
+          if (priorityBoarding) {'name': 'priorityBoarding', 'price': 18000},
+        ],
+      };
 }
 
 /// TripBookingController

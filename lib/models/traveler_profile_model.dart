@@ -2,9 +2,9 @@
 /// ------------------
 /// Perfil de viajero asignado por el clasificador de minería de datos
 /// (ver [TravelerProfileModel.classify]). Cada arquetipo representa un
-/// "centroide" de comportamiento de viaje, no un vuelo específico —a
+/// "centroide" de comportamiento de viaje, no un vuelo específico. A
 /// diferencia de [FlightDemandForecast]/[PriceForecast], que evalúan un
-/// solo vuelo, esto resume TODO el historial del usuario en una sola
+/// solo vuelo, esto resume el historial completo del usuario en una sola
 /// etiqueta, como el "Wrapped" anual de una app de música.
 enum TravelerArchetype {
   newcomer,

@@ -43,12 +43,15 @@ extension TravelClassLabel on TravelClass {
   String get storageKey => name;
 }
 
-/// Reconstruye un [TravelClass] desde [TravelClass.storageKey]. Si el
-/// valor guardado no coincide con ninguno (versión vieja de la app),
-/// cae a [TravelClass.economy] en vez de lanzar una excepción.
+/// Reconstruye un [TravelClass] desde el valor del backend o desde
+/// [TravelClass.storageKey]. Tolera variantes como "Premium Economy",
+/// "premium_economy" o "PREMIUM-ECONOMY" normalizando a minúsculas y
+/// quitando separadores. Si el valor no coincide con ninguna (versión
+/// vieja de la app), cae a [TravelClass.economy] en vez de lanzar.
 TravelClass travelClassFromStorageKey(String key) {
-  return TravelClass.values.firstWhere(
-    (value) => value.name == key,
-    orElse: () => TravelClass.economy,
-  );
+  final normalized = key.toLowerCase().replaceAll(RegExp(r'[_\-\s]'), '');
+  for (final value in TravelClass.values) {
+    if (value.name.toLowerCase() == normalized) return value;
+  }
+  return TravelClass.economy;
 }

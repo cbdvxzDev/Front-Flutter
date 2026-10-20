@@ -22,6 +22,8 @@ class _FakeFlightRepository extends FlightRepository {
     required AirportModel origin,
     required AirportModel destination,
     required DateTime date,
+    DateTime? returnDate,
+    int passengers = 1,
   }) async {
     if (errorToThrow != null) {
       throw errorToThrow!;
@@ -63,8 +65,8 @@ void main() {
       origin: origin,
       destination: destination,
       departureTime: DateTime(2026, 9, 1, 8, 0),
-      arrivalTime: DateTime(2026, 9, 1, 8, 0)
-          .add(Duration(minutes: durationMinutes)),
+      arrivalTime:
+          DateTime(2026, 9, 1, 8, 0).add(Duration(minutes: durationMinutes)),
       stops: 0,
       fares: [
         FareModel(
@@ -169,8 +171,8 @@ void main() {
     });
 
     test('bestOptionFlight es null si hay menos de 2 vuelos', () async {
-      final repository =
-          _FakeFlightRepository(flightsToReturn: [buildFlight('unico', 100000, 90)]);
+      final repository = _FakeFlightRepository(
+          flightsToReturn: [buildFlight('unico', 100000, 90)]);
       final controller =
           FlightController(searchParams: buildParams(), repository: repository);
       await controller.loadFlights();
@@ -195,8 +197,7 @@ void main() {
     });
 
     test('un error inesperado (no ApiException) no rompe la app', () async {
-      final repository =
-          _FakeFlightRepository(errorToThrow: Exception('boom'));
+      final repository = _FakeFlightRepository(errorToThrow: Exception('boom'));
       final controller =
           FlightController(searchParams: buildParams(), repository: repository);
 
@@ -237,6 +238,8 @@ class _RetryableFakeRepository extends FlightRepository {
     required AirportModel origin,
     required AirportModel destination,
     required DateTime date,
+    DateTime? returnDate,
+    int passengers = 1,
   }) async {
     if (shouldFail()) {
       throw const ApiException('Falla simulada');

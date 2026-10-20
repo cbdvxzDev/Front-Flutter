@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:royal_airlines/core/animations/app_motion.dart';
 import 'package:royal_airlines/core/theme/app_colors.dart';
@@ -282,8 +282,8 @@ class _RecoverPasswordSheetState extends State<_RecoverPasswordSheet> {
       Navigator.of(context).pop();
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content:
-              Text('Si el correo existe, recibirás instrucciones (simulado).'),
+          content: Text(
+              'Si el correo existe, recibirás instrucciones para restablecer tu contraseña.'),
           backgroundColor: AppColors.primary,
         ),
       );
