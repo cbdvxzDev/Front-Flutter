@@ -1,9 +1,11 @@
 # Royal Airlines
 
-
 Aplicación móvil Flutter para la gestión y reserva de vuelos. El proyecto
 integra una experiencia de pasajero, una API REST con Spring Boot y un módulo
 de minería de datos.
+
+**Repositorio:** https://github.com/cbdvxzDev/Front-Flutter  
+**Rama principal:** `main`
 
 ## Arquitectura del proyecto
 
@@ -144,8 +146,8 @@ funcionar en cuanto el backend responde.
 ### Validación
 
 ```powershell
-flutter analyze
-flutter test
+flutter analyze   # 0 issues
+flutter test      # 97 tests passing
 flutter build apk --debug
 ```
 
@@ -182,3 +184,42 @@ Guía completa (requisitos, URLs, datos, limitaciones):
   sesión o reiniciar la aplicación (la fuente de verdad es el backend).
 - El pago es académico y simulado en el backend: no se almacena número
   completo de tarjeta ni CVV.
+
+## Changelog reciente
+
+### v1.1.0 — Limpieza y correcciones (2026-10-20)
+
+**Correcciones:**
+- Historial de reservas se sincroniza correctamente al iniciar sesión
+  desde modo invitado (antes solo cargaba al arrancar la app).
+- Los errores de pago (`PaymentException`, `ApiException`) muestran su
+  mensaje real al usuario (antes se reemplazaba por un genérico).
+- Promociones inactivas (`active: false`) se filtran del slider de Home.
+- `GET /flights/search` envía `returnDate` y `passengers` al backend.
+- `POST /bookings` envía `birthDate` en formato `yyyy-MM-dd` y `extras`.
+
+**Limpieza de código muerto:**
+- Eliminados: `BookingScreen`, `BookingController`, `success_view.dart`,
+  `checkout_button.dart`, `ApiContractNotes`, `AppEnvironment`,
+  `app_assets.dart`, `payment_service.dart`.
+- Eliminados parámetros `userId` innecesarios en `AuthService`.
+
+**Nuevos módulos:**
+- Recomendaciones de destinos (`lib/features/recommendations/`).
+- Preferencias del viajero (`lib/features/traveler_profile/`).
+- Login social con Google y Apple Sign-In.
+- Mock server y verificación E2E (`tools/`).
+
+**Documentación:**
+- `docs/api-contract.md` completo (18 endpoints, formatos de fecha,
+  enums, ejemplos JSON, CORS).
+- README actualizado con endpoints, estructura y guía de conexión.
+
+### Historial de commits
+
+```
+bb87ea7 Fix bugs, limpieza de código muerto, y documentación completa
+1c2e875 Fix: splash screen y arreglo de baggage_selector
+7be1369 Fix: overflow en baggage_selector
+2fddf07 Primer commit - Royal Airlines app
+```
