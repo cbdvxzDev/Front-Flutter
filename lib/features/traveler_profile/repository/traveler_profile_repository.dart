@@ -1,7 +1,6 @@
 import 'package:royal_airlines/models/reservation_model.dart';
 import 'package:royal_airlines/models/travel_class.dart';
 import 'package:royal_airlines/models/traveler_profile_model.dart';
-import 'package:royal_airlines/services/community_insights_service.dart';
 
 /// TravelerProfileRepository
 /// -------------------------
@@ -10,16 +9,7 @@ import 'package:royal_airlines/services/community_insights_service.dart';
 /// de k-means) aplicado sobre SU PROPIO historial de reservas — no hay
 /// llamada HTTP para esto, ya que el historial ya vive completo en
 /// memoria dentro de `ReservationsStore` tras el login.
-///
-/// [fetchCommunityInsights] sí es la mitad del módulo que llama al
-/// backend real: comparar al usuario contra el resto de la comunidad
-/// requiere datos agregados que Flutter no tiene localmente.
 class TravelerProfileRepository {
-  TravelerProfileRepository({CommunityInsightsService? insightsService})
-      : _insightsService = insightsService ?? CommunityInsightsService();
-
-  final CommunityInsightsService _insightsService;
-
   /// Clasifica el historial de reservas en uno de los arquetipos de
   /// [TravelerArchetype].
   ///
@@ -55,9 +45,7 @@ class TravelerProfileRepository {
     final cheapestFareRatio = cheapestFareCount / totalTrips;
 
     final premiumCount = reservations
-        .where((r) =>
-            r.fare.travelClass == TravelClass.business ||
-            r.fare.travelClass == TravelClass.first)
+        .where((r) => r.fare.travelClass == TravelClass.business)
         .length;
     final premiumRatio = premiumCount / totalTrips;
 
@@ -156,11 +144,5 @@ class TravelerProfileRepository {
       counts[value] = (counts[value] ?? 0) + 1;
     }
     return counts.entries.reduce((a, b) => a.value >= b.value ? a : b).key;
-  }
-
-  /// Trae la comparación con la comunidad desde el backend real
-  /// (`GET /insights/community` vía [CommunityInsightsService]).
-  Future<CommunityInsights> fetchCommunityInsights() {
-    return _insightsService.fetchCommunityInsights();
   }
 }

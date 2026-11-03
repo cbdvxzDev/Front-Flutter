@@ -190,10 +190,10 @@ class _ChangePasswordSheetState extends State<ChangePasswordSheet> {
                     child: CustomTextField(
                       controller: _newPasswordController,
                       label: 'Nueva contraseña',
-                      hint: 'Mínimo 6 caracteres',
+                      hint: 'Mínimo 8 caracteres',
                       icon: Icons.lock_reset_rounded,
                       isPassword: true,
-                      validator: (v) => Validators.password(v),
+                      validator: (v) => Validators.password(v, minLength: 8),
                     ),
                   ),
                   const SizedBox(height: AppSpacing.lg),

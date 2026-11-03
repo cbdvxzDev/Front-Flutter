@@ -6,6 +6,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:royal_airlines/core/config/app_config.dart';
 import 'package:royal_airlines/core/network/api_client.dart';
 import 'package:royal_airlines/core/network/api_contracts.dart';
+import 'package:royal_airlines/core/network/jwt_claims.dart';
 import 'package:royal_airlines/models/user_model.dart';
 import 'package:royal_airlines/services/session_storage.dart';
 import 'package:sign_in_with_apple/sign_in_with_apple.dart';
@@ -40,16 +41,24 @@ class AuthService {
   final SessionStorage _sessionStorage = SessionStorage();
 
   Future<UserModel> login(
-      {required String email, required String password}) async {
+      {required String email, required String password, String? fullName}) async {
     try {
       final response = await _apiClient.post(
         ApiEndpoints.login,
         body: {'email': email.trim(), 'password': password},
       );
       // Primero validar/parsear la respuesta; el token solo se guarda
-      // si el usuario también es válido (evita tokens huérfanos).
-      final user = _userFromResponse(response);
-      await _saveTokenFromResponse(response);
+      // si la sesión es válida (evita tokens huérfanos).
+      final token = _tokenFromResponse(response);
+      if (token == null) {
+        throw const AuthException('La respuesta no contiene un token válido');
+      }
+      final user = _userFromResponse(
+        response,
+        fallbackEmail: email.trim(),
+        fallbackFullName: fullName,
+      );
+      await _sessionStorage.saveToken(token);
       return user;
     } on ApiException catch (e) {
       // Errores 4xx/5xx del backend (credenciales inválidas, cuenta
@@ -65,7 +74,12 @@ class AuthService {
     required String password,
   }) async {
     try {
-      final response = await _apiClient.post(
+      // Este backend responde 201 con el cuerpo VACÍO: no devuelve
+      // token ni usuario. Por eso, tras registrar, se hace login para
+      // obtener la sesión. `fullName` se envía igual (el backend lo
+      // ignora por ahora, pero no rompe) para no perder el nombre si
+      // empieza a aceptarlo.
+      await _apiClient.post(
         ApiEndpoints.register,
         body: {
           'fullName': fullName.trim(),
@@ -73,25 +87,37 @@ class AuthService {
           'password': password,
         },
       );
+      return await login(
+        email: email,
+        password: password,
+        fullName: fullName.trim(),
+      );
+    } on ApiException catch (e) {
+      throw AuthException(e.message, statusCode: e.statusCode);
+    }
+  }
+
+  /// Perfil actual de la cuenta autenticada (`GET /users/me`).
+  Future<UserModel> getProfile() async {
+    try {
+      final response = await _apiClient.get(ApiEndpoints.profile);
       final user = _userFromResponse(response);
-      await _saveTokenFromResponse(response);
+      if (user.id.isEmpty && user.email.isEmpty) {
+        throw const AuthException('La respuesta de autenticación no es válida');
+      }
       return user;
     } on ApiException catch (e) {
       throw AuthException(e.message, statusCode: e.statusCode);
     }
   }
 
-  Future<UserModel> getProfile() async {
-    try {
-      final response = await _apiClient.get(ApiEndpoints.profile);
-      return _userFromResponse(response);
-    } on ApiException catch (e) {
-      throw AuthException(e.message, statusCode: e.statusCode);
-    }
-  }
-
   /// Actualiza nombre/correo del usuario autenticado
-  /// (`PUT /auth/me`).
+  /// (`PUT /users/me`).
+  ///
+  /// El backend responde con el perfil actualizado y un token NUEVO:
+  /// el JWT usa el correo como sujeto, así que al cambiarlo el token
+  /// anterior deja de valer. Se guarda aquí mismo para que la sesión
+  /// siga viva sin pedir login otra vez.
   Future<UserModel> updateProfile({
     required String fullName,
     required String email,
@@ -104,6 +130,10 @@ class AuthService {
           'email': email.trim(),
         },
       );
+      final token = _tokenFromResponse(response);
+      if (token != null) {
+        await _sessionStorage.saveToken(token);
+      }
       return _userFromResponse(response);
     } on ApiException catch (e) {
       throw AuthException(e.message, statusCode: e.statusCode);
@@ -144,6 +174,30 @@ class AuthService {
     }
   }
 
+  /// Restablece la contraseña con el código recibido por correo
+  /// (`POST /auth/reset-password`).
+  ///
+  /// El código es de un solo uso: si el backend lo acepta, la contraseña
+  /// cambia y el código deja de servir.
+  Future<void> resetPassword({
+    required String email,
+    required String code,
+    required String newPassword,
+  }) async {
+    try {
+      await _apiClient.post(
+        ApiEndpoints.resetPassword,
+        body: {
+          'email': email.trim(),
+          'code': code.trim(),
+          'newPassword': newPassword,
+        },
+      );
+    } on ApiException catch (e) {
+      throw AuthException(e.message, statusCode: e.statusCode);
+    }
+  }
+
   Future<void> logout() async {
     await _sessionStorage.clear();
   }
@@ -172,9 +226,15 @@ class AuthService {
           'Google no devolvió un token de identidad válido',
         );
       }
+      // Google ya entrega el nombre: se pasa para que el usuario no
+      // quede con `fullName` vacío cuando el backend responde solo
+      // `{token}` (sin objeto de usuario).
+      final displayName = account.displayName?.trim();
       return completeSocialLogin(
         endpoint: ApiEndpoints.authGoogle,
         identityToken: idToken,
+        fullName:
+            (displayName == null || displayName.isEmpty) ? null : displayName,
       );
     } on GoogleSignInException catch (e) {
       if (e.code == GoogleSignInExceptionCode.canceled) return null;
@@ -292,7 +352,7 @@ class AuthService {
           if (fullName != null && fullName.isNotEmpty) 'fullName': fullName,
         },
       );
-      final user = _userFromResponse(response);
+      final user = _userFromResponse(response, fallbackFullName: fullName);
       await _saveTokenFromResponse(response);
       return user;
     } on ApiException catch (e) {
@@ -331,27 +391,76 @@ class AuthService {
   }
 
   Future<void> _saveTokenFromResponse(Map<String, dynamic> response) async {
-    final data = response['data'];
-    final token = data is Map<String, dynamic> ? data['token'] : null;
-    if (token is! String || token.isEmpty) {
+    final token = _tokenFromResponse(response);
+    if (token == null) {
       throw const AuthException('La respuesta no contiene un token válido');
     }
     await _sessionStorage.saveToken(token);
   }
 
-  /// Tolera las dos formas aceptadas por el contrato: el usuario
-  /// puede venir anidado en `data.user` o directamente en `data`.
-  UserModel _userFromResponse(Map<String, dynamic> response) {
+  /// Saca el token de la respuesta de autenticación.
+  ///
+  /// Acepta las dos formas que conviven:
+  ///  - `{token: "..."}`: el backend real responde así, pelado.
+  ///  - `{data: {token: "..."}}`: la envoltura del contrato anterior.
+  String? _tokenFromResponse(Map<String, dynamic> response) {
     final data = response['data'];
-    if (data is! Map<String, dynamic>) {
-      throw const AuthException('La respuesta de autenticación no es válida');
+    if (data is Map<String, dynamic>) {
+      final token = data['token'];
+      if (token is String && token.isNotEmpty) return token;
+    }
+    final token = response['token'];
+    if (token is String && token.isNotEmpty) return token;
+    return null;
+  }
+
+  /// Arma el [UserModel] a partir de la respuesta.
+  ///
+  /// Tolera varias formas porque el backend cambió:
+  ///  - `{data: {token, user}}`: contrato anterior de la app.
+  ///  - `{token, user}`: envoltura plana.
+  ///  - `{token}` SOLO: el backend real NO devuelve el usuario, así que
+  ///    se reconstruye con los claims del JWT (correo e id) y, si hace
+  ///    falta, con los datos que la persona ya escribió en el
+  ///    formulario.
+  UserModel _userFromResponse(
+    Map<String, dynamic> response, {
+    String? fallbackEmail,
+    String? fallbackFullName,
+  }) {
+    final data = response['data'];
+    final scopes = <Map<String, dynamic>>[
+      if (data is Map<String, dynamic>) data,
+      response,
+    ];
+
+    for (final scope in scopes) {
+      final nested = scope['user'];
+      final source = nested is Map<String, dynamic> ? nested : scope;
+      if (source['id'] != null || source['email'] != null) {
+        return UserModel(
+          id: _readString(source['id']) ?? '',
+          fullName: _readString(source['fullName']) ?? '',
+          email: _readString(source['email']) ?? '',
+          avatarUrl: _readString(source['avatarUrl']),
+        );
+      }
     }
 
-    final nested = data['user'];
-    final source = nested is Map<String, dynamic> ? nested : data;
-    if (source['id'] == null || source['email'] == null) {
-      throw const AuthException('La respuesta no contiene el usuario');
-    }
-    return UserModel.fromJson(source);
+    // Sin usuario en la respuesta: se reconstruye desde el JWT, que
+    // trae el correo (sub) y el id del usuario.
+    final claims = JwtClaims.tryParse(_tokenFromResponse(response));
+    return UserModel(
+      id: claims?.userId ?? '',
+      fullName: fallbackFullName ?? '',
+      email: fallbackEmail ?? claims?.subject ?? '',
+    );
   }
+}
+
+/// Lee un valor del JSON como texto, tolerando que no sea un String.
+String? _readString(Object? value) {
+  if (value is String) return value;
+  if (value == null) return null;
+  return value.toString();
 }

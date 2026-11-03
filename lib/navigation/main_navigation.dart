@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:royal_airlines/core/theme/app_colors.dart';
 import 'package:royal_airlines/features/auth/controller/auth_controller.dart';
@@ -11,7 +12,11 @@ import 'package:royal_airlines/shared/widgets/custom_navigation_bar.dart';
 /// MainNavigation
 /// --------------
 /// Contenedor de navegación principal: Inicio, Para ti y Perfil.
-/// Usa [IndexedStack] para que cada tab mantenga su estado al cambiar.
+/// Usa un [PageView] para cambiar de tab deslizando el dedo
+/// horizontalmente (la pantalla sigue el gesto con su animación
+/// natural) o tocando la barra inferior (con la misma transición).
+/// Cada tab va envuelto en [_KeepAlivePage] para que conserve su
+/// estado al cambiar.
 ///
 /// "Mis Reservas" ([ReservationsScreen]) NO vive en este navbar: es un
 /// dato 100% personal del usuario (sus propias reservas), así que se
@@ -35,6 +40,8 @@ class _MainNavigationState extends State<MainNavigation> {
   int _currentIndex = 0;
   bool _initialIndexApplied = false;
 
+  PageController? _pageController;
+
   AuthController? _auth;
   String? _syncedUserId;
 
@@ -56,10 +63,10 @@ class _MainNavigationState extends State<MainNavigation> {
     ),
   ];
 
-  static const List<Widget> _tabs = [
-    HomeScreen(),
-    TravelerProfileScreen(),
-    ProfileScreen(),
+  static final List<Widget> _tabs = [
+    const _KeepAlivePage(child: HomeScreen()),
+    const _KeepAlivePage(child: TravelerProfileScreen()),
+    const _KeepAlivePage(child: ProfileScreen()),
   ];
 
   @override
@@ -69,8 +76,12 @@ class _MainNavigationState extends State<MainNavigation> {
       _initialIndexApplied = true;
       final args = ModalRoute.of(context)?.settings.arguments;
       if (args is int && args >= 0 && args < _tabs.length) {
-        setState(() => _currentIndex = args);
+        _currentIndex = args;
       }
+      // El PageController se crea aquí (y no en initState) para poder
+      // leer los arguments de la ruta y arrancar directamente en el
+      // tab que corresponda.
+      _pageController = PageController(initialPage: _currentIndex);
     }
 
     // Suscripción perezosa al AuthController: funciona tanto si esta
@@ -88,6 +99,7 @@ class _MainNavigationState extends State<MainNavigation> {
   @override
   void dispose() {
     _auth?.removeListener(_syncReservationsWithSession);
+    _pageController?.dispose();
     super.dispose();
   }
 
@@ -110,6 +122,18 @@ class _MainNavigationState extends State<MainNavigation> {
   }
 
   void _onTabTapped(int index) {
+    if (index == _currentIndex) return;
+    // Misma duración/curva que el indicador animado de la barra
+    // inferior, para que ambas animaciones se sientan sincronizadas.
+    _pageController?.animateToPage(
+      index,
+      duration: const Duration(milliseconds: 320),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  void _onPageChanged(int index) {
+    HapticFeedback.lightImpact();
     setState(() => _currentIndex = index);
   }
 
@@ -117,12 +141,42 @@ class _MainNavigationState extends State<MainNavigation> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.background,
-      body: IndexedStack(index: _currentIndex, children: _tabs),
+      body: PageView(
+        controller: _pageController,
+        onPageChanged: _onPageChanged,
+        children: _tabs,
+      ),
       bottomNavigationBar: CustomNavigationBar(
         currentIndex: _currentIndex,
         onTap: _onTabTapped,
         items: _navItems,
       ),
     );
+  }
+}
+
+/// _KeepAlivePage
+/// --------------
+/// Mantiene vivo cada tab dentro del [PageView]. Sin esto, al deslizar
+/// a otra pestaña la anterior se destruiría y perdería su estado
+/// (búsquedas del Home, posiciones de scroll, datos cargados, etc.).
+class _KeepAlivePage extends StatefulWidget {
+  final Widget child;
+
+  const _KeepAlivePage({required this.child});
+
+  @override
+  State<_KeepAlivePage> createState() => _KeepAlivePageState();
+}
+
+class _KeepAlivePageState extends State<_KeepAlivePage>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }

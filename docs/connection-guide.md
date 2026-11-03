@@ -2,7 +2,7 @@
 
 Esta guía responde la pregunta clave: **¿a qué URL exacta debe apuntar
 Flutter para hablar con el backend?** y da un ejemplo real de una
-petición (`/auth/login`) para que el compañero de Spring Boot pueda
+petición (`/users/login`) para que el compañero de Spring Boot pueda
 probar su endpoint ANTES de que Flutter se conecte.
 
 > ✅ **La app no tiene modo mock:** Flutter siempre hace HTTP real al
@@ -44,20 +44,20 @@ Por defecto Spring Boot arranca en el puerto **8080**. Mientras nadie
 lo cambie en `application.properties`, la URL completa queda:
 
 ```
-http://localhost:8080/v1/auth/login
+http://localhost:8080/api/v1/users/login
 ```
 
-(el `/v1` es el prefijo de versión que ya usa Flutter, ver
-`AppConfig.apiVersion`).
+(el prefijo `/api` es del backend y el `/v1` es el de versión que ya usa
+Flutter, ver `AppConfig.apiVersion` y `AppConfig.apiBaseUrl`).
 
-## 3. Ejemplo real: probar `/auth/login` sin necesitar Flutter todavía
+## 3. Ejemplo real: probar `/users/login` sin necesitar Flutter todavía
 
 El compañero de Spring Boot puede probar su propio endpoint con este
 comando, **sin depender de que Flutter esté corriendo**, para
 confirmar que ya está listo antes de avisar al equipo:
 
 ```bash
-curl -X POST http://localhost:8080/v1/auth/login \
+curl -X POST http://localhost:8080/api/v1/users/login \
   -H "Content-Type: application/json" \
   -d '{"email":"demo@royalairlines.com","password":"Demo2026!"}'
 ```
@@ -67,21 +67,36 @@ Respuesta esperada (ver contrato completo en
 
 ```json
 {
-  "success": true,
-  "message": "Operation completed",
-  "data": {
-    "token": "jwt-token-de-ejemplo",
-    "user": {
-      "id": "user-id",
-      "fullName": "Nombre del usuario",
-      "email": "demo@royalairlines.com"
-    }
-  }
+  "token": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJkZW1vQHJveWFsYWlybGluZXMuY29tIiwiaWQiOiJ1c3JfMDAxIn0.firma"
 }
 ```
 
-Si Spring Boot responde así, Flutter ya puede conectarse a ese mismo
-endpoint sin ningún cambio de código.
+Y el catálogo de destinos, que es la ruta que usa el Home:
+
+```bash
+curl http://localhost:8080/api/v1/locations/
+```
+
+```json
+{
+  "content": [
+    {
+      "locationID": "6ad58b1754ba06e9d564c123",
+      "cityName": "Madrid",
+      "countryName": "España",
+      "iataCode": "MAD",
+      "airportName": "Aeropuerto Adolfo Suárez Madrid-Barajas"
+    }
+  ],
+  "page": { "size": 10, "number": 0, "totalElements": 1, "totalPages": 1 }
+}
+```
+
+> La barra final de `/locations/` es obligatoria: sin ella el backend
+> responde 404.
+
+Si Spring Boot responde así, Flutter ya puede conectarse a esos mismos
+endpoints sin ningún cambio de código.
 
 ## 4. MongoDB
 

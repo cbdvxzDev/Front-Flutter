@@ -1,5 +1,6 @@
 import 'package:royal_airlines/models/airport_model.dart';
 import 'package:royal_airlines/models/flight_model.dart';
+import 'package:royal_airlines/models/seat_map_model.dart';
 import 'package:royal_airlines/services/flight_service.dart';
 
 /// FlightRepository
@@ -30,8 +31,11 @@ class FlightRepository {
     );
   }
 
-  /// Detalle actualizado de un vuelo (`GET /flights/{flightId}`).
-  Future<FlightModel> getFlightDetail(String flightId) {
-    return _flightService.getFlightDetail(flightId);
+  /// Mapa de asientos de un vuelo (`GET /flights/{flightId}/seats`,
+  /// ruta pública): cabina fija, precios por categoría en COP y los
+  /// asientos ya tomados. Es lo que usa [SeatSelector] para pintar el
+  /// mapa real de cada vuelo.
+  Future<SeatMapModel> fetchSeatMap(String flightId) {
+    return _flightService.fetchSeatMap(flightId);
   }
 }

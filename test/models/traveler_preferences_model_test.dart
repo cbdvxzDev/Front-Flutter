@@ -161,7 +161,7 @@ void main() {
       );
       final withOptionals = base.copyWith(
         style: TravelStyle.premium,
-        preferredClass: TravelClass.first,
+        preferredClass: TravelClass.business,
       );
 
       expect(withOptionals.completionPercentage, base.completionPercentage);
@@ -190,6 +190,108 @@ void main() {
       );
 
       expect(prefs.missingRecommendedInfo, isEmpty);
+    });
+  });
+
+  group('TravelerPreferencesModel - sameAs (igualdad profunda)', () {
+    const base = TravelerPreferencesModel(
+      interests: [TravelInterest.naturaleza, TravelInterest.playa],
+      budgetMin: 500000,
+      budgetMax: 2000000,
+      preferredMonths: [1, 6],
+      style: TravelStyle.equilibrado,
+      preferredClass: TravelClass.economy,
+    );
+
+    test('el mismo contenido con otro ORDEN de listas es el mismo perfil', () {
+      // El orden en que el usuario marcó intereses o meses no es un
+      // cambio: guardar así NO debe disparar el PUT ni el refresh de
+      // recomendaciones.
+      const reordered = TravelerPreferencesModel(
+        interests: [TravelInterest.playa, TravelInterest.naturaleza],
+        budgetMin: 500000,
+        budgetMax: 2000000,
+        preferredMonths: [6, 1],
+        style: TravelStyle.equilibrado,
+        preferredClass: TravelClass.economy,
+      );
+
+      expect(base.sameAs(reordered), isTrue);
+    });
+
+    test('una lista con repetidos sigue siendo el mismo conjunto', () {
+      const duplicated = TravelerPreferencesModel(
+        interests: [
+          TravelInterest.naturaleza,
+          TravelInterest.playa,
+          TravelInterest.naturaleza,
+        ],
+        budgetMin: 500000,
+        budgetMax: 2000000,
+        preferredMonths: [1, 6],
+        style: TravelStyle.equilibrado,
+        preferredClass: TravelClass.economy,
+      );
+
+      expect(base.sameAs(duplicated), isTrue);
+    });
+
+    test('cualquier campo distinto rompe la igualdad', () {
+      TravelerPreferencesModel withBudgetMin(double v) =>
+          TravelerPreferencesModel(
+            interests: base.interests,
+            budgetMin: v,
+            budgetMax: base.budgetMax,
+            preferredMonths: base.preferredMonths,
+            style: base.style,
+            preferredClass: base.preferredClass,
+          );
+
+      expect(base.sameAs(withBudgetMin(900000)), isFalse);
+      expect(
+        base.sameAs(const TravelerPreferencesModel(
+          interests: [TravelInterest.naturaleza],
+          budgetMin: 500000,
+          budgetMax: 2000000,
+          preferredMonths: [1, 6],
+          style: TravelStyle.equilibrado,
+          preferredClass: TravelClass.economy,
+        )),
+        isFalse,
+      );
+      expect(
+        base.sameAs(const TravelerPreferencesModel(
+          interests: [TravelInterest.naturaleza, TravelInterest.playa],
+          budgetMin: 500000,
+          budgetMax: 2000000,
+          preferredMonths: [1, 7],
+          style: TravelStyle.equilibrado,
+          preferredClass: TravelClass.economy,
+        )),
+        isFalse,
+      );
+    });
+
+    test('campo opcional lleno vs vacío NO es el mismo perfil', () {
+      const sinExcluidos = TravelerPreferencesModel(
+        interests: [TravelInterest.naturaleza],
+        budgetMax: 1000000,
+      );
+      const conExcluidos = TravelerPreferencesModel(
+        interests: [TravelInterest.naturaleza],
+        budgetMax: 1000000,
+        excludedLocationIds: ['CTG'],
+      );
+
+      expect(sinExcluidos.sameAs(conExcluidos), isFalse);
+    });
+
+    test('dos modelos vacíos sí son equivalentes', () {
+      expect(
+        TravelerPreferencesModel.empty()
+            .sameAs(TravelerPreferencesModel.empty()),
+        isTrue,
+      );
     });
   });
 }

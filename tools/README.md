@@ -10,6 +10,14 @@ y nada más.
 > esperar al backend real. Cuando Spring Boot esté listo, basta con
 > apuntar la app a esa URL: la app no cambia.
 
+> **Datos ficticios:** usuarios, contraseñas (p. ej. `Demo2026!`) y vuelos de
+> `tools/data/` son solo de demostración y no corresponden a cuentas reales.
+>
+> **Alcance:** el mock sigue el contrato de `docs/api-contract.md` (autenticación,
+> catálogo, búsqueda y el flujo de reservas anterior). No implementa rutas más
+> recientes como `/booking/*`, `/favorites`, `/events` o `/recommendations`; ver
+> `lib/core/network/api_contracts.dart`.
+
 ---
 
 ## 1. Requisitos
@@ -87,8 +95,7 @@ dart run tools/verify_real_integration.dart
 
 Este script usa los **mismos modelos** con los que Flutter parsea las
 respuestas (`AirportModel.fromJson`, `FlightModel.fromJson`,
-`ReservationModel.fromJson`, `CommunityInsights.fromJson`,
-`UserModel.fromJson`). Si termina en `0 FALLO(S)`, la app acepta lo que
+`ReservationModel.fromJson`, `UserModel.fromJson`). Si termina en `0 FALLO(S)`, la app acepta lo que
 devuelve el servidor.
 
 Salidas posibles:

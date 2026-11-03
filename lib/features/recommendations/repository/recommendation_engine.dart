@@ -90,7 +90,7 @@ class RecommendationEngine {
         seasonalityScore * seasonalityWeight +
         historyScore * historyWeight;
 
-    final favorableProbability = _favorableProbability(
+    final favorableProbability = favorableProbabilityFor(
       affinity: affinity,
       preferences: preferences,
       hasHistory: visitedCities.isNotEmpty,
@@ -111,8 +111,8 @@ class RecommendationEngine {
         budgetScore: budgetScore,
         seasonalityScore: seasonalityScore,
       ),
-      userRadarValues: _userRadarValues(preferences),
-      destinationRadarValues: _destinationRadarValues(destination),
+      userRadarValues: userRadarValues(preferences),
+      destinationRadarValues: destinationRadarValues(destination),
     );
   }
 
@@ -216,7 +216,11 @@ class RecommendationEngine {
   /// escalada por cuán completo y experimentado está el perfil.
   /// Perfiles con intereses+presupuesto+meses y al menos un viaje previo
   /// dan más confianza en la predicción.
-  double _favorableProbability({
+  ///
+  /// Es PÚBLICA porque también la usa el mapper de recomendaciones
+  /// remotas (`RecommendationMapper`), que debe derivar la misma
+  /// probabilidad a partir del `score` que manda el backend.
+  double favorableProbabilityFor({
     required double affinity,
     required TravelerPreferencesModel preferences,
     required bool hasHistory,
@@ -230,14 +234,19 @@ class RecommendationEngine {
   // Radar (usuario vs destino, 8 ejes en orden de TravelInterest.values)
   // ---------------------------------------------------------------------
 
-  List<double> _userRadarValues(TravelerPreferencesModel preferences) {
+  /// Radar del USUARIO (1.0 en los intereses declarados, piso bajo en
+  /// el resto). Público: lo reutiliza [RecommendationMapper] para que
+  /// el radar de una recomendación REMOTA dibuje los mismos ejes.
+  List<double> userRadarValues(TravelerPreferencesModel preferences) {
     return TravelInterest.values
         .map((interest) =>
             preferences.interests.contains(interest) ? 1.0 : _radarFloor)
         .toList();
   }
 
-  List<double> _destinationRadarValues(DestinationProfile destination) {
+  /// Radar del DESTINO (peso 0-1 por interés). Público: lo reutiliza
+  /// [RecommendationMapper].
+  List<double> destinationRadarValues(DestinationProfile destination) {
     return TravelInterest.values
         .map((interest) => destination.weightFor(interest))
         .toList();

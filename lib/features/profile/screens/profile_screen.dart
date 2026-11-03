@@ -5,7 +5,9 @@ import 'package:royal_airlines/core/theme/app_colors.dart';
 import 'package:royal_airlines/core/theme/app_spacing.dart';
 import 'package:royal_airlines/core/theme/app_theme.dart';
 import 'package:royal_airlines/features/auth/controller/auth_controller.dart';
+import 'package:royal_airlines/features/profile/screens/saved_screen.dart';
 import 'package:royal_airlines/features/profile/widgets/change_password_sheet.dart';
+import 'package:royal_airlines/features/profile/widgets/consent_settings_card.dart';
 import 'package:royal_airlines/features/profile/widgets/edit_profile_sheet.dart';
 import 'package:royal_airlines/features/reservations/screens/reservation_screen.dart';
 import 'package:royal_airlines/shared/widgets/custom_button.dart';
@@ -145,14 +147,28 @@ class _ProfileContent extends StatelessWidget {
             ),
           ),
         ),
+        const SizedBox(height: AppSpacing.md),
+        FadeSlideIn(
+          index: 3,
+          child: _MenuTile(
+            icon: Icons.favorite_outline_rounded,
+            label: 'Guardados',
+            subtitle: 'Destinos y vuelos que marcaste con corazón.',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => const SavedScreen(),
+              ),
+            ),
+          ),
+        ),
         const SizedBox(height: AppSpacing.xxl),
         const FadeSlideIn(
-          index: 3,
+          index: 4,
           child: SectionTitle(title: 'Gestión de cuenta'),
         ),
         const SizedBox(height: AppSpacing.sm),
         FadeSlideIn(
-          index: 4,
+          index: 5,
           child: _MenuTile(
             icon: Icons.person_outline_rounded,
             label: 'Editar perfil',
@@ -162,7 +178,7 @@ class _ProfileContent extends StatelessWidget {
         ),
         const SizedBox(height: AppSpacing.md),
         FadeSlideIn(
-          index: 5,
+          index: 6,
           child: _MenuTile(
             icon: Icons.lock_outline_rounded,
             label: 'Cambiar contraseña',
@@ -171,8 +187,18 @@ class _ProfileContent extends StatelessWidget {
           ),
         ),
         const SizedBox(height: AppSpacing.xxl),
+        const FadeSlideIn(
+          index: 7,
+          child: SectionTitle(title: 'Privacidad y datos'),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        const FadeSlideIn(
+          index: 8,
+          child: ConsentSettingsCard(),
+        ),
+        const SizedBox(height: AppSpacing.xxl),
         FadeSlideIn(
-          index: 6,
+          index: 9,
           child: _DangerActionTile(
             label: 'Cerrar sesión',
             subtitle: 'Finaliza tu sesión actual en este dispositivo.',

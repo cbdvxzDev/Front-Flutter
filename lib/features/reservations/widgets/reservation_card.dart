@@ -4,7 +4,6 @@ import 'package:royal_airlines/core/theme/app_colors.dart';
 import 'package:royal_airlines/core/theme/app_spacing.dart';
 import 'package:royal_airlines/core/theme/app_theme.dart';
 import 'package:royal_airlines/core/utils/currency_formatter.dart';
-import 'package:royal_airlines/features/reservations/widgets/boarding_pass_card.dart';
 import 'package:royal_airlines/features/reservations/widgets/reservation_detail_sheet.dart';
 import 'package:royal_airlines/models/reservation_model.dart';
 import 'package:royal_airlines/shared/widgets/fade_slide_in.dart';
@@ -66,26 +65,6 @@ class _ReservationCardState extends State<ReservationCard> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => ReservationDetailSheet(reservation: reservation),
-    );
-  }
-
-  void _showBoardingPass() {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.screenPadding,
-            AppSpacing.sm,
-            AppSpacing.screenPadding,
-            AppSpacing.xxl,
-          ),
-          child: BoardingPassCard(reservation: reservation),
-        ),
-      ),
     );
   }
 
@@ -170,35 +149,40 @@ class _ReservationCardState extends State<ReservationCard> {
                                           ),
                                         ),
                                         const SizedBox(width: AppSpacing.md),
-                                        Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            const Text(
-                                              'CÓDIGO DE RESERVA',
-                                              style: TextStyle(
-                                                fontSize: 9.5,
-                                                fontWeight: FontWeight.w800,
-                                                letterSpacing: 1.2,
-                                                color: AppColors.goldLight,
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              const Text(
+                                                'CÓDIGO DE RESERVA',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 9.5,
+                                                  fontWeight: FontWeight.w800,
+                                                  letterSpacing: 1.2,
+                                                  color: AppColors.goldLight,
+                                                ),
                                               ),
-                                            ),
-                                            const SizedBox(
-                                                height: AppSpacing.xs),
-                                            Text(
-                                              reservation.confirmationCode,
-                                              style: const TextStyle(
-                                                fontSize: 18,
-                                                fontWeight: FontWeight.w800,
-                                                letterSpacing: 1.8,
-                                                color: AppColors.textOnPrimary,
+                                              const SizedBox(height: AppSpacing.xs),
+                                              Text(
+                                                reservation.displayCode,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 18,
+                                                  fontWeight: FontWeight.w800,
+                                                  letterSpacing: 1.8,
+                                                  color: AppColors.textOnPrimary,
+                                                ),
                                               ),
-                                            ),
-                                          ],
+                                            ],
+                                          ),
                                         ),
                                       ],
                                     ),
                                   ),
+                                  const SizedBox(width: AppSpacing.sm),
                                   _StatusChip(status: status),
                                 ],
                               ),
@@ -456,25 +440,11 @@ class _ReservationCardState extends State<ReservationCard> {
                     AppSpacing.lg,
                     AppSpacing.lg,
                   ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: _ActionButton(
-                          label: 'Detalle',
-                          icon: Icons.info_outline_rounded,
-                          onTap: _showReservationDetails,
-                        ),
-                      ),
-                      const SizedBox(width: AppSpacing.sm),
-                      Expanded(
-                        child: _ActionButton(
-                          label: 'Boarding',
-                          icon: Icons.qr_code_2_rounded,
-                          onTap: _showBoardingPass,
-                          isPrimary: true,
-                        ),
-                      ),
-                    ],
+                  child: _ActionButton(
+                    label: 'Detalle',
+                    icon: Icons.info_outline_rounded,
+                    isPrimary: true,
+                    onTap: _showReservationDetails,
                   ),
                 ),
               ],

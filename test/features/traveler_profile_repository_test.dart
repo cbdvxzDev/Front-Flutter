@@ -1,10 +1,4 @@
-import 'dart:convert';
-
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
-import 'package:royal_airlines/core/network/api_client.dart';
 import 'package:royal_airlines/features/traveler_profile/repository/traveler_profile_repository.dart';
 import 'package:royal_airlines/models/airport_model.dart';
 import 'package:royal_airlines/models/flight_model.dart';
@@ -13,23 +7,11 @@ import 'package:royal_airlines/models/payment_model.dart';
 import 'package:royal_airlines/models/reservation_model.dart';
 import 'package:royal_airlines/models/travel_class.dart';
 import 'package:royal_airlines/models/traveler_profile_model.dart';
-import 'package:royal_airlines/services/community_insights_service.dart';
 
 /// Pruebas del clasificador nearest-centroid de [TravelerProfileRepository]:
 /// valida que el historial de reservas (dato 100% local, sin red) se
 /// traduzca en el [TravelerArchetype] esperado y en métricas correctas.
 void main() {
-  // ApiClient consulta SessionStorage (flutter_secure_storage), que
-  // necesita el binding de servicios para usar MethodChannel. El canal
-  // se simula devolviendo null (sin token), igual que un dispositivo
-  // recién instalado.
-  TestWidgetsFlutterBinding.ensureInitialized();
-  TestWidgetsFlutterBinding.instance.defaultBinaryMessenger
-      .setMockMethodCallHandler(
-    const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
-    (call) async => null,
-  );
-
   const bogota = AirportModel(
     code: 'BOG',
     city: 'Bogotá',
@@ -69,14 +51,12 @@ void main() {
           travelClass: TravelClass.economy,
           tierName: 'Basic',
           price: cheapestPrice,
-          seatsAvailable: 9,
           benefits: const ['Bolso o mochila'],
         ),
         FareModel(
           travelClass: TravelClass.business,
           tierName: 'Business',
           price: cheapestPrice * 3,
-          seatsAvailable: 4,
           benefits: const ['Equipaje 30kg', 'Sala VIP'],
         ),
       ],
@@ -180,38 +160,5 @@ void main() {
 
     expect(profile.uniqueDestinations, 2);
     expect(profile.totalTrips, 3);
-  });
-
-  test('fetchCommunityInsights parsea la respuesta del backend real', () async {
-    // Backend simulado con el formato de GET /insights/community
-    // documentado en docs/api-contract.md.
-    final repository = TravelerProfileRepository(
-      insightsService: CommunityInsightsService(
-        client: ApiClient(
-          baseUrl: 'http://localhost:8080/v1',
-          client: MockClient((request) async {
-            return http.Response(
-              jsonEncode({
-                'success': true,
-                'message': 'Operation completed',
-                'data': {
-                  'averageTripsPerUser': 3.4,
-                  'tripsPercentile': 0.72,
-                  'trendingDestinationCity': 'Cartagena',
-                },
-              }),
-              200,
-              headers: {'content-type': 'application/json'},
-            );
-          }),
-        ),
-      ),
-    );
-
-    final insights = await repository.fetchCommunityInsights();
-
-    expect(insights.averageTripsPerUser, 3.4);
-    expect(insights.tripsPercentile, 0.72);
-    expect(insights.trendingDestinationCity, 'Cartagena');
   });
 }

@@ -364,7 +364,7 @@ async function handle(req, res, pathname, searchParams) {
     return ok(res, { token: issueToken(user.id), user: publicUser(user) }, 'Login exitoso');
   }
 
-  if (route === '/auth/me') {
+  if (route === '/users/me') {
     const userId = getUserId(req);
     if (!userId) return fail(res, 401, 'Token de sesión ausente o inválido');
 
@@ -400,18 +400,48 @@ async function handle(req, res, pathname, searchParams) {
       return fail(res, 400, 'La contraseña actual no es correcta');
     }
     const next = String(body.newPassword || '');
-    if (next.length < 6) return fail(res, 400, 'La nueva contraseña debe tener al menos 6 caracteres');
+    if (next.length < 8) return fail(res, 400, 'La nueva contraseña debe tener al menos 8 caracteres');
     user.password = next;
     return ok(res, null, 'Contraseña actualizada');
   }
 
   if (route === '/auth/forgot-password' && method === 'POST') {
     const body = await readBody(req);
-    const email = String(body.email || '').trim();
+    const email = String(body.email || '').trim().toLowerCase();
     if (!email) return fail(res, 400, 'El correo es obligatorio');
     // Siempre responde 200 aunque el correo no exista, para no filtrar
     // qué correos están registrados.
+    const user = users.find((u) => u.email === email);
+    if (user) {
+      const code = String(Math.floor(Math.random() * 1_000_000)).padStart(6, '0');
+      user.resetCode = code;
+      user.resetExpires = Date.now() + 30 * 60 * 1000;
+      console.log(`[mock] Código de recuperación para ${email}: ${code}`);
+    }
     return ok(res, null, 'Si el correo existe, recibirás instrucciones');
+  }
+
+  if (route === '/auth/reset-password' && method === 'POST') {
+    const body = await readBody(req);
+    const email = String(body.email || '').trim().toLowerCase();
+    const code = String(body.code || '').trim();
+    const newPassword = String(body.newPassword || '');
+    const user = users.find((u) => u.email === email);
+    if (
+      !user ||
+      user.resetCode !== code ||
+      !user.resetExpires ||
+      user.resetExpires < Date.now()
+    ) {
+      return fail(res, 400, 'El código es inválido o ha expirado');
+    }
+    if (newPassword.length < 8) {
+      return fail(res, 400, 'La nueva contraseña debe tener al menos 8 caracteres');
+    }
+    user.password = newPassword;
+    delete user.resetCode;
+    delete user.resetExpires;
+    return ok(res, null, 'Contraseña actualizada');
   }
 
   /* --- Catálogo --------------------------------------------------- */
@@ -667,7 +697,7 @@ const server = http.createServer(async (req, res) => {
   if (pathname.length > 1 && pathname.endsWith('/')) pathname = pathname.slice(0, -1);
 
   if (pathname === '/health') {
-    return ok(res, { status: 'up', endpoints: 18 }, 'Mock server activo');
+    return ok(res, { status: 'up', endpoints: 19 }, 'Mock server activo');
   }
 
   if (!pathname.startsWith(API_PREFIX)) {
@@ -687,15 +717,16 @@ server.listen(PORT, HOST, () => {
   console.log(` Escuchando en http://localhost:${PORT}${API_PREFIX}`);
   console.log(` Interface: ${HOST} (0.0.0.0 permite el emulador via 10.0.2.2)`);
   console.log('------------------------------------------------------');
-  console.log(' 18 endpoints de docs/api-contract.md:');
+  console.log(' 19 endpoints de docs/api-contract.md:');
   console.log('   POST   /v1/auth/register');
   console.log('   POST   /v1/auth/login');
   console.log('   POST   /v1/auth/google');
   console.log('   POST   /v1/auth/apple');
-  console.log('   GET    /v1/auth/me');
-  console.log('   PUT    /v1/auth/me');
+  console.log('   GET    /v1/users/me');
+  console.log('   PUT    /v1/users/me');
   console.log('   POST   /v1/auth/change-password');
   console.log('   POST   /v1/auth/forgot-password');
+  console.log('   POST   /v1/auth/reset-password');
   console.log('   GET    /v1/airports');
   console.log('   GET    /v1/promotions');
   console.log('   GET    /v1/destinations');

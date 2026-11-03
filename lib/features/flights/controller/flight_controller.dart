@@ -112,9 +112,47 @@ class FlightController extends ChangeNotifier {
     return best;
   }
 
+  // -------------------------------------------------------------------
+  // Comparación de vuelos
+  // -------------------------------------------------------------------
+
+  /// Máximo de vuelos que se pueden comparar a la vez. Con más de 3
+  /// columnas la tabla deja de caber en pantallas de ~6".
+  static const int maxCompare = 3;
+
+  final Set<String> _compareIds = {};
+
+  int get compareCount => _compareIds.length;
+
+  bool isInCompare(String flightId) => _compareIds.contains(flightId);
+
+  /// Vuelos marcados para comparar, en el mismo orden de la búsqueda.
+  List<FlightModel> get compareFlights =>
+      _flights.where((f) => _compareIds.contains(f.id)).toList();
+
+  /// Agrega o quita un vuelo de la comparación. Devuelve `false` si el
+  /// vuelo NO se pudo agregar por alcanzar [maxCompare] (la UI usa eso
+  /// para avisar al usuario); quitar siempre devuelve `true`.
+  bool toggleCompare(FlightModel flight) {
+    if (!_compareIds.remove(flight.id)) {
+      if (_compareIds.length >= maxCompare) return false;
+      _compareIds.add(flight.id);
+    }
+    notifyListeners();
+    return true;
+  }
+
+  void clearCompare() {
+    if (_compareIds.isEmpty) return;
+    _compareIds.clear();
+    notifyListeners();
+  }
+
   Future<void> loadFlights() async {
     _isLoading = true;
     _errorMessage = null;
+    // Una búsqueda nueva invalida la selección: esos ids ya no existen.
+    _compareIds.clear();
     notifyListeners();
 
     try {
@@ -147,17 +185,14 @@ class FlightController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Reconsulta `GET /flights/{flightId}` para obtener el vuelo con
-  /// tarifas y cupos ACTUALIZADOS antes de abrir el detalle de tarifas.
-  /// Si el backend falla, devuelve el vuelo tal como vino de la
-  /// búsqueda (ya tenemos datos locales) — nunca bloquea la UI.
-  Future<FlightModel> refreshFlightDetail(FlightModel flight) async {
-    try {
-      return await _repository.getFlightDetail(flight.id);
-    } catch (_) {
-      return flight;
-    }
-  }
+  /// El backend real NO tiene `GET /flights/{flightId}`: el detalle
+  /// completo del vuelo (tarifas incluidas) viaja dentro de
+  /// `GET /flights/search`, cuyo resultado ya está en memoria. Por eso
+  /// este método ya NO hace llamada de red y devuelve el vuelo tal
+  /// como vino de la búsqueda — se conserva como punto de extensión
+  /// (y para no romper las pantallas que lo llaman) por si el backend
+  /// agrega una ruta de detalle en el futuro.
+  Future<FlightModel> refreshFlightDetail(FlightModel flight) async => flight;
 
   bool _matchesStopsFilter(FlightModel flight) {
     switch (_stopsFilter) {

@@ -1,5 +1,6 @@
 ﻿import 'package:flutter/material.dart';
 import 'package:royal_airlines/core/theme/app_colors.dart';
+import 'package:royal_airlines/features/favorites/widgets/favorite_button.dart';
 import 'package:royal_airlines/models/airport_model.dart';
 
 String _imageUrlFor(String code) {
@@ -127,6 +128,20 @@ class _DestinationCardState extends State<_DestinationCard> {
                         AppColors.primaryDark.withValues(alpha: 0.88),
                       ],
                     ),
+                  ),
+                ),
+                Positioned(
+                  top: 6,
+                  left: 6,
+                  child: FavoriteButton(
+                    // El catálogo de Home SÍ trae `locationId`; `code`
+                    // queda como respaldo si algún día llega en null.
+                    hint: widget.destination.locationId,
+                    code: widget.destination.code,
+                    chip: true,
+                    inactiveColor: Colors.white,
+                    activeColor: AppColors.error,
+                    tooltip: 'Guardar destino',
                   ),
                 ),
                 Positioned(

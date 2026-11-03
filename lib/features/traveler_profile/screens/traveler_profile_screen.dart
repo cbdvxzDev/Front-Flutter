@@ -12,10 +12,9 @@ import 'package:royal_airlines/features/traveler_profile/controller/traveler_pre
 import 'package:royal_airlines/features/traveler_profile/controller/traveler_profile_controller.dart';
 import 'package:royal_airlines/features/traveler_profile/widgets/animated_stat_tile.dart';
 import 'package:royal_airlines/features/traveler_profile/widgets/archetype_badge.dart';
-import 'package:royal_airlines/features/traveler_profile/widgets/community_comparison_card.dart';
 import 'package:royal_airlines/features/traveler_profile/widgets/preferences_status_card.dart';
 import 'package:royal_airlines/models/traveler_profile_model.dart';
-import 'package:royal_airlines/shared/widgets/custom_button.dart';
+import 'package:royal_airlines/services/traveler_preferences_remote_service.dart';
 import 'package:royal_airlines/shared/widgets/fade_slide_in.dart';
 import 'package:royal_airlines/shared/widgets/section_title.dart';
 
@@ -26,8 +25,8 @@ import 'package:royal_airlines/shared/widgets/section_title.dart';
 /// (ocupación, tendencia de precio), esta pantalla es minería de datos
 /// AGREGADA sobre todo el historial del usuario: lo clasifica en un
 /// [TravelerArchetype] (clustering nearest-centroid, ver
-/// `TravelerProfileRepository.classify`) y lo compara contra el resto
-/// de la comunidad (`GET /insights/community`, dato agregado real).
+/// `TravelerProfileRepository.classify`). Todo se calcula en local
+/// sobre las reservas que ya están en memoria, sin llamadas de red.
 ///
 /// Es visible para cualquier cuenta autenticada, sin distinción de
 /// roles: cada usuario ve su propio perfil, calculado sobre sus
@@ -46,9 +45,14 @@ class TravelerProfileScreen extends StatelessWidget {
     return ChangeNotifierProvider(
       create: (context) => TravelerProfileController(
         reservationsStore: context.read<ReservationsStore>(),
-      )..loadCommunityInsights(),
+      ),
       child: ChangeNotifierProvider(
-        create: (_) => TravelerPreferencesController(userId: userId),
+        // La sincronización con Spring va en la app real (los tests
+        // crean el controller sin `remote` y todo queda local).
+        create: (_) => TravelerPreferencesController(
+          userId: userId,
+          remote: TravelerPreferencesRemoteService(),
+        ),
         child: const _TravelerProfileBody(),
       ),
     );
@@ -82,7 +86,7 @@ class _TravelerProfileBody extends StatelessWidget {
         child: SafeArea(
           child: RefreshIndicator(
             color: AppColors.primary,
-            onRefresh: controller.loadCommunityInsights,
+            onRefresh: controller.refresh,
             child: Stack(
               children: [
                 const Positioned(
@@ -109,10 +113,7 @@ class _TravelerProfileBody extends StatelessWidget {
                     children: [
                       FadeSlideIn(
                         index: 0,
-                        child: _Header(
-                          profile: profile,
-                          communityStatus: controller.communityStatus,
-                        ),
+                        child: _Header(profile: profile),
                       ),
                       const SizedBox(height: AppSpacing.xl),
                       // Orden de la pestaña "Para ti":
@@ -122,7 +123,7 @@ class _TravelerProfileBody extends StatelessWidget {
                       // 2) Preferencias declaradas (Etapa A) — alimentan
                       //    al motor; si están vacías, la sección de
                       //    recomendaciones ya muestra el CTA.
-                      // 3) Tu esencia viajera / dashboard / comunidad
+                      // 3) Tu esencia viajera / dashboard
                       //    (minería sobre el historial) — contexto, va
                       //    al final.
                       if (isAuthenticated) ...[
@@ -161,20 +162,6 @@ class _TravelerProfileBody extends StatelessWidget {
                         ),
                         const SizedBox(height: AppSpacing.lg),
                         _StatsGrid(profile: profile, startIndex: 7),
-                        const SizedBox(height: AppSpacing.xxl),
-                        const FadeSlideIn(
-                          index: 11,
-                          child: SectionTitle(
-                              title: 'Comparación con la comunidad'),
-                        ),
-                        const SizedBox(height: AppSpacing.lg),
-                        FadeSlideIn(
-                          index: 12,
-                          child: _CommunitySection(
-                            controller: controller,
-                            userTrips: profile.totalTrips,
-                          ),
-                        ),
                       ],
                     ],
                   ),
@@ -190,12 +177,8 @@ class _TravelerProfileBody extends StatelessWidget {
 
 class _Header extends StatelessWidget {
   final TravelerProfileModel profile;
-  final TravelerProfileStatus communityStatus;
 
-  const _Header({
-    required this.profile,
-    required this.communityStatus,
-  });
+  const _Header({required this.profile});
 
   @override
   Widget build(BuildContext context) {
@@ -250,14 +233,6 @@ class _Header extends StatelessWidget {
                           ),
                     ),
                     const SizedBox(height: AppSpacing.xs),
-                    Text(
-                      'Un dashboard premium con tu arquetipo, tus hábitos y la huella que dejas al volar.',
-                      style: theme.bodyMedium?.copyWith(height: 1.45) ??
-                          const TextStyle(
-                            color: AppColors.textSecondary,
-                            height: 1.45,
-                          ),
-                    ),
                   ],
                 ),
               ),
@@ -273,10 +248,6 @@ class _Header extends StatelessWidget {
                 label: profile.totalTrips > 0
                     ? 'Construido con tu historial'
                     : 'Listo para tu primer vuelo',
-              ),
-              _HeaderPill(
-                icon: _communityStatusIcon(communityStatus),
-                label: _communityStatusLabel(communityStatus),
               ),
             ],
           ),
@@ -562,7 +533,7 @@ class _NoTripsHint extends StatelessWidget {
           ),
           const SizedBox(height: AppSpacing.sm),
           Text(
-            'Reserva tu primer vuelo y aquí aparecerán tu arquetipo, tus hábitos de reserva y tu lugar dentro de la comunidad Royal Airlines.',
+            'Reserva tu primer vuelo y aquí aparecerán tu arquetipo y tus hábitos de reserva.',
             textAlign: TextAlign.center,
             style: Theme.of(context)
                     .textTheme
@@ -572,236 +543,6 @@ class _NoTripsHint extends StatelessWidget {
                   color: AppColors.textSecondary,
                   height: 1.45,
                 ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _CommunitySection extends StatelessWidget {
-  final TravelerProfileController controller;
-  final int userTrips;
-
-  const _CommunitySection({
-    required this.controller,
-    required this.userTrips,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    switch (controller.communityStatus) {
-      case TravelerProfileStatus.loading:
-      case TravelerProfileStatus.idle:
-        return const _CommunityLoading();
-      case TravelerProfileStatus.error:
-        return _CommunityError(
-          message: controller.errorMessage ?? 'Ocurrió un error.',
-          onRetry: controller.loadCommunityInsights,
-        );
-      case TravelerProfileStatus.success:
-        final insights = controller.communityInsights;
-        if (insights == null) return const SizedBox.shrink();
-        return CommunityComparisonCard(
-          insights: insights,
-          userTrips: userTrips,
-        );
-    }
-  }
-}
-
-class _CommunityLoading extends StatelessWidget {
-  const _CommunityLoading();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(AppSpacing.xxl),
-      decoration: BoxDecoration(
-        gradient: AppColors.glassGradient,
-        borderRadius: BorderRadius.circular(AppSpacing.radiusXl),
-        border: Border.all(color: AppColors.border),
-        boxShadow: AppShadows.card,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: AppColors.surfaceVariant,
-                  borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-                ),
-                alignment: Alignment.center,
-                child: const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.4,
-                    color: AppColors.primary,
-                  ),
-                ),
-              ),
-              const SizedBox(width: AppSpacing.md),
-              Expanded(
-                child: Text(
-                  'Comparando tu ritmo con la comunidad…',
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w800,
-                          ) ??
-                      const TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.textPrimary,
-                      ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          Text(
-            'Estamos alineando tus datos con el promedio global de Royal Airlines.',
-            style:
-                Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.4) ??
-                    const TextStyle(
-                      color: AppColors.textSecondary,
-                      height: 1.4,
-                    ),
-          ),
-          const SizedBox(height: AppSpacing.xl),
-          const _SkeletonBar(widthFactor: 0.88, height: 12),
-          const SizedBox(height: AppSpacing.lg),
-          const Row(
-            children: [
-              Expanded(child: _SkeletonTile()),
-              SizedBox(width: AppSpacing.md),
-              Expanded(child: _SkeletonTile()),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SkeletonBar extends StatelessWidget {
-  final double widthFactor;
-  final double height;
-
-  const _SkeletonBar({required this.widthFactor, required this.height});
-
-  @override
-  Widget build(BuildContext context) {
-    return FractionallySizedBox(
-      widthFactor: widthFactor,
-      child: Container(
-        height: height,
-        decoration: BoxDecoration(
-          color: AppColors.skeletonBase,
-          borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
-        ),
-      ),
-    );
-  }
-}
-
-class _SkeletonTile extends StatelessWidget {
-  const _SkeletonTile();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(AppSpacing.lg),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: const Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _SkeletonBar(widthFactor: 0.45, height: 10),
-          SizedBox(height: AppSpacing.md),
-          _SkeletonBar(widthFactor: 0.7, height: 18),
-          SizedBox(height: AppSpacing.sm),
-          _SkeletonBar(widthFactor: 0.55, height: 10),
-        ],
-      ),
-    );
-  }
-}
-
-class _CommunityError extends StatelessWidget {
-  final String message;
-  final VoidCallback onRetry;
-
-  const _CommunityError({required this.message, required this.onRetry});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(AppSpacing.xxl),
-      decoration: BoxDecoration(
-        gradient: AppColors.glassGradient,
-        borderRadius: BorderRadius.circular(AppSpacing.radiusXl),
-        border: Border.all(color: AppColors.border),
-        boxShadow: AppShadows.card,
-      ),
-      child: Column(
-        children: [
-          Container(
-            width: 68,
-            height: 68,
-            decoration: BoxDecoration(
-              color: AppColors.error.withValues(alpha: 0.1),
-              shape: BoxShape.circle,
-            ),
-            alignment: Alignment.center,
-            child: const Icon(
-              Icons.wifi_off_rounded,
-              color: AppColors.error,
-              size: 30,
-            ),
-          ),
-          const SizedBox(height: AppSpacing.lg),
-          Text(
-            'No pudimos traer la comparación comunitaria',
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                    ) ??
-                const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.textPrimary,
-                ),
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          Text(
-            message,
-            textAlign: TextAlign.center,
-            style:
-                Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.4) ??
-                    const TextStyle(
-                      color: AppColors.textSecondary,
-                      height: 1.4,
-                    ),
-          ),
-          const SizedBox(height: AppSpacing.lg),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 210),
-            child: CustomButton.secondary(
-              label: 'Reintentar',
-              onPressed: onRetry,
-              icon: Icons.refresh_rounded,
-            ),
           ),
         ],
       ),
@@ -834,31 +575,5 @@ class _AmbientGlow extends StatelessWidget {
         ),
       ),
     );
-  }
-}
-
-String _communityStatusLabel(TravelerProfileStatus status) {
-  switch (status) {
-    case TravelerProfileStatus.loading:
-      return 'Sincronizando comunidad';
-    case TravelerProfileStatus.idle:
-      return 'Comunidad por cargar';
-    case TravelerProfileStatus.success:
-      return 'Benchmark listo';
-    case TravelerProfileStatus.error:
-      return 'Benchmark no disponible';
-  }
-}
-
-IconData _communityStatusIcon(TravelerProfileStatus status) {
-  switch (status) {
-    case TravelerProfileStatus.loading:
-      return Icons.sync_rounded;
-    case TravelerProfileStatus.idle:
-      return Icons.schedule_rounded;
-    case TravelerProfileStatus.success:
-      return Icons.verified_rounded;
-    case TravelerProfileStatus.error:
-      return Icons.error_outline_rounded;
   }
 }

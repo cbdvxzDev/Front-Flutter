@@ -2,11 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:royal_airlines/core/theme/app_colors.dart';
 import 'package:royal_airlines/core/theme/app_spacing.dart';
 import 'package:royal_airlines/core/utils/currency_formatter.dart';
+import 'package:royal_airlines/features/favorites/widgets/favorite_button.dart';
 import 'package:royal_airlines/features/flights/controller/flight_controller.dart'
     show FlightSearchParams;
 import 'package:royal_airlines/features/flights/screens/flights_screen.dart';
-import 'package:royal_airlines/features/home/controller/home_controller.dart'
-    show PassengerCount, TripType;
+import 'package:royal_airlines/features/flights/widgets/price_history_card.dart';
 import 'package:royal_airlines/features/home/repository/home_repository.dart';
 import 'package:royal_airlines/features/recommendations/widgets/recommendation_radar.dart';
 import 'package:royal_airlines/features/traveler_profile/widgets/preferences_status_card.dart'
@@ -14,6 +14,8 @@ import 'package:royal_airlines/features/traveler_profile/widgets/preferences_sta
 import 'package:royal_airlines/models/airport_model.dart';
 import 'package:royal_airlines/models/recommendation_model.dart';
 import 'package:royal_airlines/shared/widgets/custom_button.dart';
+import 'package:royal_airlines/features/home/controller/home_controller.dart'
+    show HomeController, PassengerCount, TripType;
 
 /// DestinationMatchSheet
 /// ---------------------
@@ -39,9 +41,13 @@ class DestinationMatchSheet extends StatelessWidget {
     // paralelo y apilarían varias rutas FlightsScreen. Se capturan
     // navigator y messenger ANTES del pop para seguir usándolos sin
     // depender del contexto ya desmontado.
+    //
+    // El pop LLEVA el resultado `'booked'`: RecommendationsSection lo
+    // usa para no contar este cierre como `recommendation_dismiss`
+    // (sí lo es cuando el usuario cierra el sheet a mano o con el X).
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
-    navigator.pop();
+    navigator.pop('booked');
 
     // Si el backend no responde, el CTA no debe lanzar una excepción
     // sin capturar: se avisa con un SnackBar en la pantalla de abajo.
@@ -71,19 +77,10 @@ class DestinationMatchSheet extends StatelessWidget {
 
     // Origen por defecto: el primer aeropuerto que no sea el destino
     // (mismo criterio que al tocar un destino popular en Home).
-    final origin = airports.cast<AirportModel?>().firstWhere(
-          (airport) => airport?.code != destination.code,
-          orElse: () => null,
-        );
-    if (origin == null) {
-      messenger.showSnackBar(const SnackBar(
-        content: Text('No se encontró un aeropuerto de origen disponible.'),
-        backgroundColor: AppColors.error,
-      ));
-      return;
-    }
+        // Origen base de la app: siempre Cartagena (CTG).
+    const origin = HomeController.defaultOrigin;
 
-    final departureDate = DateTime.now().add(const Duration(days: 14));
+    final departureDate = DateTime.now().add(const Duration(days: 7));
     final params = FlightSearchParams(
       tripType: TripType.oneWay,
       origin: origin,
@@ -183,6 +180,16 @@ class DestinationMatchSheet extends StatelessWidget {
                         color: AppColors.textSecondary,
                       ),
                     ),
+                    const SizedBox(height: AppSpacing.xs),
+                    // Corazón del destino: el id REAL viene en el
+                    // resultado si la lista es del backend; si no, se
+                    // resuelve por IATA vía catálogo (ver
+                    // FavoriteButton).
+                    FavoriteButton(
+                      hint: result.locationId,
+                      code: destination.code,
+                      tooltip: 'Guardar destino',
+                    ),
                   ],
                 ),
               ],
@@ -244,15 +251,25 @@ class DestinationMatchSheet extends StatelessWidget {
               icon: Icons.history_rounded,
             ),
             const SizedBox(height: AppSpacing.lg),
-            _InfoTile(
-              icon: Icons.payments_outlined,
-              label: 'Precio promedio',
-              value: CurrencyFormatter.cop(destination.averagePriceCop),
-            ),
+            // Precio solo si el perfil lo conoce (los destinos del
+            // backend sin catálogo curado vienen sin precio).
+            if (destination.averagePriceCop > 0)
+              _InfoTile(
+                icon: Icons.payments_outlined,
+                label: 'Precio promedio',
+                value: CurrencyFormatter.cop(destination.averagePriceCop),
+              ),
             _InfoTile(
               icon: Icons.wb_sunny_outlined,
               label: 'Mejor momento para viajar',
               value: monthLabels,
+            ),
+            const SizedBox(height: AppSpacing.md),
+            // Histórico de precios de la ruta (USD): el origen se
+            // resuelve con el catálogo porque esta ficha no tiene un
+            // vuelo concreto.
+            PriceHistoryCard.forDestination(
+              destinationCode: destination.code,
             ),
             if (result.reasons.isNotEmpty) ...[
               const SizedBox(height: AppSpacing.md),

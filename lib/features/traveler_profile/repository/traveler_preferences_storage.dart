@@ -20,6 +20,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 class TravelerPreferencesStorage {
   static String _keyFor(String userId) => 'traveler_prefs_$userId';
 
+  /// Clave del flag "falta subir el último guardado al servidor".
+  ///
+  /// Si el `PUT /users/me/preferences` falla (offline, backend caído),
+  /// lo local queda como verdad y se marca este flag para reintentar
+  /// la subida en el PRÓXIMO arranque. Sin el flag, ese arranque
+  /// tendría un `GET` que bajaría lo viejo del servidor y pisaría lo
+  /// nuevo que el usuario acababa de guardar.
+  static String _pendingPushKeyFor(String userId) =>
+      'traveler_prefs_pending_push_$userId';
+
   Future<TravelerPreferencesModel> load(String userId) async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -42,5 +52,21 @@ class TravelerPreferencesStorage {
   Future<void> save(String userId, TravelerPreferencesModel preferences) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keyFor(userId), jsonEncode(preferences.toJson()));
+  }
+
+  /// `true` si hay un guardado local que todavía no llegó al servidor.
+  /// Tolerante: cualquier error de disco se lee como "sin pendiente".
+  Future<bool> hasPendingPush(String userId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(_pendingPushKeyFor(userId)) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> setPendingPush(String userId, bool pending) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_pendingPushKeyFor(userId), pending);
   }
 }

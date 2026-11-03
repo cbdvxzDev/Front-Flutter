@@ -27,6 +27,12 @@ class RecommendationResult {
   /// interés en Playa", "Ideal en diciembre").
   final List<String> reasons;
 
+  /// Id REAL del destino en el backend (`Location.locationID`), solo
+  /// cuando la recomendación viene de `GET /recommendations`. El motor
+  /// local no lo conoce → `null` (los corazones resuelven el id por
+  /// IATA contra el catálogo como respaldo).
+  final String? locationId;
+
   /// Intensidad del usuario y del destino, EJE POR EJE, en el orden
   /// fijo de [TravelInterest.values] — así el radar siempre dibuja los
   /// mismos 8 ejes en el mismo orden para cualquier combinación.
@@ -42,6 +48,7 @@ class RecommendationResult {
     required this.historyScore,
     required this.favorableExperienceProbability,
     required this.reasons,
+    this.locationId,
     required this.userRadarValues,
     required this.destinationRadarValues,
   });

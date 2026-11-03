@@ -5,11 +5,13 @@ import 'package:royal_airlines/core/theme/app_colors.dart';
 import 'package:royal_airlines/core/theme/app_spacing.dart';
 import 'package:royal_airlines/core/theme/app_theme.dart';
 import 'package:royal_airlines/core/utils/currency_formatter.dart';
+import 'package:royal_airlines/features/favorites/widgets/favorite_button.dart';
 import 'package:royal_airlines/features/flights/controller/flight_controller.dart';
 import 'package:royal_airlines/features/flights/widgets/airline_info.dart';
 import 'package:royal_airlines/features/flights/widgets/fare_details_sheet.dart';
 import 'package:royal_airlines/features/flights/widgets/flight_time_card.dart';
 import 'package:royal_airlines/models/flight_model.dart';
+import 'package:royal_airlines/services/user_event_tracker.dart';
 import 'package:royal_airlines/shared/widgets/custom_button.dart';
 import 'package:royal_airlines/shared/widgets/fade_slide_in.dart';
 
@@ -20,8 +22,19 @@ class FlightCard extends StatefulWidget {
   final FlightModel flight;
   final bool isBestOption;
   final bool isFastest;
+
+  /// Posición del vuelo en la lista de resultados (0-based). Dibuja el
+  /// stagger de entrada de [FadeSlideIn] y viaja en los eventos
+  /// `flight_view` / `flight_click` como `position`.
   final int index;
   final void Function(FlightModel flight, FareModel fare) onSelect;
+
+  /// Si este vuelo está marcado para la comparación.
+  final bool isInCompare;
+
+  /// Alterna el vuelo en la comparación. Si es null, el botón
+  /// "Comparar" no se muestra (útil para reutilizar la tarjeta).
+  final VoidCallback? onToggleCompare;
 
   const FlightCard({
     super.key,
@@ -30,6 +43,8 @@ class FlightCard extends StatefulWidget {
     this.isBestOption = false,
     this.isFastest = false,
     this.index = 0,
+    this.isInCompare = false,
+    this.onToggleCompare,
   });
 
   @override
@@ -40,8 +55,31 @@ class _FlightCardState extends State<FlightCard> {
   bool _isPressed = false;
   bool _isLoadingDetail = false;
 
+  @override
+  void initState() {
+    super.initState();
+    // El vuelo entró en la lista de resultados: una `flight_view` por
+    // tarjeta montada (si el usuario sale y vuelve a entrar a la
+    // pantalla, se vuelve a contar — es lo que interesa: cuántas veces
+    // se MIRÓ cada vuelo, no cuántas veces se reconstruyó el widget).
+    context.read<UserEventTracker>().track(
+          'flight_view',
+          flightId: widget.flight.id,
+          position: widget.index,
+        );
+  }
+
   Future<void> _openFareSheet(BuildContext context) async {
     if (_isLoadingDetail) return;
+
+    // Tocar la tarjeta para seguir (ver tarifas) = intención sobre
+    // este vuelo, con su posición en la lista ordenada actual.
+    context.read<UserEventTracker>().track(
+          'flight_click',
+          flightId: widget.flight.id,
+          position: widget.index,
+        );
+
     setState(() => _isLoadingDetail = true);
     try {
       // Pide el detalle ACTUALIZADO del vuelo (tarifas/cupos frescos
@@ -59,12 +97,8 @@ class _FlightCardState extends State<FlightCard> {
     }
   }
 
-  String _availabilityMessage(FareModel fare) {
-    if (fare.isAlmostSoldOut) {
-      return 'Quedan ${fare.seatsAvailable} asientos en esta tarifa';
-    }
-    return '${widget.flight.fares.length} tarifas disponibles hoy';
-  }
+  String get _availabilityMessage =>
+      '${widget.flight.fares.length} tarifas disponibles hoy';
 
   @override
   Widget build(BuildContext context) {
@@ -117,27 +151,71 @@ class _FlightCardState extends State<FlightCard> {
                           top: Radius.circular(AppSpacing.radiusLg),
                         ),
                       ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: AirlineInfo(
-                              airline: flight.airline,
-                              flightNumber: flight.flightNumber,
-                            ),
-                          ),
-                          const SizedBox(width: AppSpacing.md),
-                          Flexible(
-                            child: Align(
-                              alignment: Alignment.topRight,
-                              child: ConstrainedBox(
-                                constraints:
-                                    const BoxConstraints(maxWidth: 158),
-                                child: _PriceHero(price: cheapest.price),
+                      // Expanded + Flexible repartían el ancho 50/50: en un
+                      // teléfono, AirlineInfo quedaba con ~115 px y se
+                      // desbordaba con nombres de aerolínea reales. En
+                      // pantallas estrechas el precio pasa debajo.
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final airline = AirlineInfo(
+                            airline: flight.airline,
+                            flightNumber: flight.flightNumber,
+                          );
+                          // Favorito del VUELO: `targetId` es directo
+                          // `FlightModel.id` (flightID), no pasa por
+                          // catálogo. Va fuera del InkWell de la tarjeta
+                          // para no disparar "Ver tarifas".
+                          final favorite = FavoriteButton(
+                            targetType: FavoriteTarget.flight,
+                            hint: flight.id,
+                            chip: true,
+                            inactiveColor:
+                                AppColors.textOnPrimary.withValues(alpha: 0.85),
+                            activeColor: AppColors.gold,
+                            tooltip: 'Guardar vuelo',
+                          );
+                          final price = ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 158),
+                            child: _PriceHero(price: cheapest.price),
+                          );
+
+                          if (constraints.maxWidth < 380) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(child: airline),
+                                    const SizedBox(width: AppSpacing.md),
+                                    favorite,
+                                  ],
+                                ),
+                                const SizedBox(height: AppSpacing.md),
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: price,
+                                ),
+                              ],
+                            );
+                          }
+
+                          return Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(child: airline),
+                              const SizedBox(width: AppSpacing.md),
+                              favorite,
+                              const SizedBox(width: AppSpacing.sm),
+                              Flexible(
+                                child: Align(
+                                  alignment: Alignment.topRight,
+                                  child: price,
+                                ),
                               ),
-                            ),
-                          ),
-                        ],
+                            ],
+                          );
+                        },
                       ),
                     ),
                     Padding(
@@ -176,6 +254,13 @@ class _FlightCardState extends State<FlightCard> {
                                   ),
                                 ),
                               ),
+                              if (widget.onToggleCompare != null) ...[
+                                const SizedBox(width: AppSpacing.sm),
+                                _CompareToggle(
+                                  isSelected: widget.isInCompare,
+                                  onTap: widget.onToggleCompare!,
+                                ),
+                              ],
                             ],
                           ),
                           const SizedBox(height: AppSpacing.md),
@@ -287,13 +372,11 @@ class _FlightCardState extends State<FlightCard> {
                                     ),
                                     const SizedBox(height: AppSpacing.xs),
                                     Text(
-                                      _availabilityMessage(cheapest),
-                                      style: TextStyle(
+                                      _availabilityMessage,
+                                      style: const TextStyle(
                                         fontSize: 11.5,
                                         fontWeight: FontWeight.w600,
-                                        color: cheapest.isAlmostSoldOut
-                                            ? AppColors.error
-                                            : AppColors.textSecondary,
+                                        color: AppColors.textSecondary,
                                       ),
                                     ),
                                   ],
@@ -444,12 +527,16 @@ class _FlightTag extends StatelessWidget {
         children: [
           Icon(icon, size: 14, color: textColor),
           const SizedBox(width: 6),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w700,
-              color: textColor,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: textColor,
+              ),
             ),
           ),
         ],
@@ -520,6 +607,64 @@ class _InsightBanner extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// _CompareToggle
+/// --------------
+/// Botón compacto "Comparar" / "Comparando" de la tarjeta. Tiene su
+/// propio InkWell, así que tocarlo NO dispara el onTap de la tarjeta
+/// (que abre las tarifas).
+class _CompareToggle extends StatelessWidget {
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  const _CompareToggle({required this.isSelected, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final foreground = isSelected ? AppColors.textOnPrimary : AppColors.primary;
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+        child: AnimatedContainer(
+          duration: AppMotion.fast,
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md,
+            vertical: AppSpacing.sm,
+          ),
+          decoration: BoxDecoration(
+            color: isSelected ? AppColors.primary : AppColors.surfaceVariant,
+            borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+            border: Border.all(
+              color: isSelected ? AppColors.primary : AppColors.border,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                isSelected ? Icons.check_rounded : Icons.compare_arrows_rounded,
+                size: 15,
+                color: foreground,
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Text(
+                isSelected ? 'Comparando' : 'Comparar',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: foreground,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

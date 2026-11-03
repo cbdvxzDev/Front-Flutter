@@ -4,7 +4,7 @@ import 'package:royal_airlines/core/theme/app_colors.dart';
 import 'package:royal_airlines/core/theme/app_spacing.dart';
 import 'package:royal_airlines/core/theme/app_theme.dart';
 import 'package:royal_airlines/core/utils/currency_formatter.dart';
-import 'package:royal_airlines/core/utils/seat_occupancy.dart';
+import 'package:royal_airlines/models/seat_map_model.dart';
 import 'package:royal_airlines/models/seat_pricing.dart';
 import 'package:royal_airlines/shared/widgets/fade_slide_in.dart';
 
@@ -30,30 +30,29 @@ Color _borderFor(SeatCategory category) {
   }
 }
 
+/// SeatSelector
+/// -------------
+/// Mapa de asientos de UN vuelo, pintado con los datos REALES de
+/// [SeatMapModel] (`GET /flights/{flightId}/seats`): el backend manda
+/// la distribución de la cabina, los precios por categoría en COP, las
+/// filas con espacio extra y qué asientos ya están tomados (retenidos
+/// o confirmados). No se genera ninguna ocupación localmente.
 class SeatSelector extends StatelessWidget {
-  final String flightId;
+  final SeatMapModel seatMap;
   final List<String> selectedSeats;
   final int requiredSeatCount;
   final ValueChanged<String> onSeatTapped;
 
   const SeatSelector({
     super.key,
-    required this.flightId,
+    required this.seatMap,
     required this.selectedSeats,
     required this.requiredSeatCount,
     required this.onSeatTapped,
   });
 
-  static const _columns = ['A', 'B', 'C', 'D', 'E', 'F'];
-  static const _rowCount = 15;
-
-  Set<String> _occupiedSeats() =>
-      SeatOccupancy.occupiedSeatsFor(flightId, _rowCount, _columns);
-
   @override
   Widget build(BuildContext context) {
-    final occupied = _occupiedSeats();
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -66,6 +65,8 @@ class SeatSelector extends StatelessWidget {
           child: _LegendPanel(
             selectedCount: selectedSeats.length,
             requiredCount: requiredSeatCount,
+            seatsLeft: seatMap.seatsLeft,
+            categories: seatMap.categories,
           ),
         ),
         const SizedBox(height: AppSpacing.lg),
@@ -133,9 +134,7 @@ class SeatSelector extends StatelessWidget {
                   ),
                 ),
                 _SeatGrid(
-                  columns: _columns,
-                  rowCount: _rowCount,
-                  occupied: occupied,
+                  seatMap: seatMap,
                   selectedSeats: selectedSeats,
                   onSeatTapped: onSeatTapped,
                 ),
@@ -147,7 +146,10 @@ class SeatSelector extends StatelessWidget {
           const SizedBox(height: AppSpacing.lg),
           FadeSlideIn(
             index: 3,
-            child: _SelectedSeatsSummary(seatCodes: selectedSeats),
+            child: _SelectedSeatsSummary(
+              seatCodes: selectedSeats,
+              seatMap: seatMap,
+            ),
           ),
         ],
       ],
@@ -190,7 +192,7 @@ class _SelectionHeader extends StatelessWidget {
               ),
               SizedBox(height: AppSpacing.xs),
               Text(
-                'La disponibilidad cambia por zona y cada selección se refleja en el total.',
+                'La disponibilidad es la del vuelo en tiempo real y cada selección se refleja en el total.',
                 style: TextStyle(
                   fontSize: 11.5,
                   color: AppColors.textSecondary,
@@ -208,10 +210,14 @@ class _SelectionHeader extends StatelessWidget {
 class _LegendPanel extends StatelessWidget {
   final int selectedCount;
   final int requiredCount;
+  final int seatsLeft;
+  final List<SeatMapCategory> categories;
 
   const _LegendPanel({
     required this.selectedCount,
     required this.requiredCount,
+    required this.seatsLeft,
+    required this.categories,
   });
 
   @override
@@ -261,6 +267,15 @@ class _LegendPanel extends StatelessWidget {
               ),
             ],
           ),
+          const SizedBox(height: AppSpacing.sm),
+          Text(
+            '$seatsLeft asientos libres en este vuelo',
+            style: const TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: AppColors.textTertiary,
+            ),
+          ),
           const SizedBox(height: AppSpacing.md),
           const Wrap(
             spacing: AppSpacing.sm,
@@ -284,13 +299,19 @@ class _LegendPanel extends StatelessWidget {
                 borderColor: AppColors.border,
                 label: 'Ocupado',
               ),
+              _LegendStatusItem(
+                icon: Icons.height_rounded,
+                color: AppColors.info,
+                borderColor: AppColors.info,
+                label: 'Espacio extra',
+              ),
             ],
           ),
           const SizedBox(height: AppSpacing.md),
           Wrap(
             spacing: AppSpacing.sm,
             runSpacing: AppSpacing.sm,
-            children: SeatCategory.values
+            children: categories
                 .map(
                   (category) => _CategoryChip(category: category),
                 )
@@ -303,16 +324,12 @@ class _LegendPanel extends StatelessWidget {
 }
 
 class _SeatGrid extends StatelessWidget {
-  final List<String> columns;
-  final int rowCount;
-  final Set<String> occupied;
+  final SeatMapModel seatMap;
   final List<String> selectedSeats;
   final ValueChanged<String> onSeatTapped;
 
   const _SeatGrid({
-    required this.columns,
-    required this.rowCount,
-    required this.occupied,
+    required this.seatMap,
     required this.selectedSeats,
     required this.onSeatTapped,
   });
@@ -338,8 +355,23 @@ class _SeatGrid extends StatelessWidget {
     );
   }
 
+  /// Etiqueta de zona que precede a una fila, según los rangos que
+  /// manda el backend: cada categoría (menos la primera) abre su zona
+  /// con un divisor.
+  String? _zoneLabelForRow(int row) {
+    for (var i = 1; i < seatMap.categories.length; i++) {
+      if (seatMap.categories[i].containsRow(row)) {
+        return seatMap.categories[i].category.label;
+      }
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
+    final columns = seatMap.columns;
+    final taken = seatMap.takenSeats;
+
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       physics: const BouncingScrollPhysics(),
@@ -355,16 +387,15 @@ class _SeatGrid extends StatelessWidget {
               ],
             ),
             const SizedBox(height: AppSpacing.sm),
-            ...List.generate(rowCount, (index) {
+            ...List.generate(seatMap.rows, (index) {
               final row = index + 1;
+              final zoneLabel = _zoneLabelForRow(row);
               return Column(
                 children: [
-                  if (row == 4 || row == 8)
+                  if (zoneLabel != null)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 8),
-                      child: _ZoneDivider(
-                        label: row == 4 ? 'Estándar Plus' : 'Estándar',
-                      ),
+                      child: _ZoneDivider(label: zoneLabel),
                     ),
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 3),
@@ -373,27 +404,41 @@ class _SeatGrid extends StatelessWidget {
                       children: [
                         SizedBox(
                           width: 26,
-                          child: Text(
-                            '$row',
-                            style: const TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.textTertiary,
-                            ),
+                          child: Row(
+                            children: [
+                              Text(
+                                '$row',
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.textTertiary,
+                                ),
+                              ),
+                              if (seatMap.hasExtraLegroom(row))
+                                const Tooltip(
+                                  message: 'Espacio extra para las piernas',
+                                  child: Icon(
+                                    Icons.height_rounded,
+                                    size: 11,
+                                    color: AppColors.info,
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
                         ...columns.map((column) {
                           final code = '$row$column';
                           final aisle = column == 'D';
+                          final category = seatMap.categoryForRow(row);
                           return Padding(
                             padding: EdgeInsets.only(
                               left: aisle ? 24 : 6,
                               right: 6,
                             ),
                             child: _SeatCell(
-                              isOccupied: occupied.contains(code),
+                              isOccupied: taken.contains(code),
                               isSelected: selectedSeats.contains(code),
-                              category: SeatPricing.categoryForRow(row),
+                              category: category.category,
                               onTap: () => onSeatTapped(code),
                             ),
                           );
@@ -477,15 +522,19 @@ class _SeatCell extends StatelessWidget {
 
 class _SelectedSeatsSummary extends StatelessWidget {
   final List<String> seatCodes;
+  final SeatMapModel seatMap;
 
-  const _SelectedSeatsSummary({required this.seatCodes});
+  const _SelectedSeatsSummary({
+    required this.seatCodes,
+    required this.seatMap,
+  });
 
   @override
   Widget build(BuildContext context) {
     final sortedCodes = [...seatCodes]..sort();
-    final total = sortedCodes.fold<int>(
+    final total = sortedCodes.fold<double>(
       0,
-      (sum, code) => sum + SeatPricing.categoryForSeat(code).price,
+      (sum, code) => sum + seatMap.priceForSeat(code),
     );
 
     return Container(
@@ -520,7 +569,7 @@ class _SelectedSeatsSummary extends StatelessWidget {
             spacing: AppSpacing.sm,
             runSpacing: AppSpacing.sm,
             children: sortedCodes.map((code) {
-              final category = SeatPricing.categoryForSeat(code);
+              final seatCategory = seatMap.categoryForSeat(code);
               return Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: AppSpacing.md,
@@ -544,7 +593,7 @@ class _SelectedSeatsSummary extends StatelessWidget {
                     ),
                     const SizedBox(height: AppSpacing.xs),
                     Text(
-                      '${category.label} ? ${CurrencyFormatter.cop(category.price)}',
+                      '${seatCategory.category.label} · ${CurrencyFormatter.cop(seatCategory.price)}',
                       style: const TextStyle(
                         fontSize: 10.5,
                         color: AppColors.textSecondary,
@@ -647,7 +696,7 @@ class _LegendStatusItem extends StatelessWidget {
 }
 
 class _CategoryChip extends StatelessWidget {
-  final SeatCategory category;
+  final SeatMapCategory category;
 
   const _CategoryChip({required this.category});
 
@@ -669,14 +718,14 @@ class _CategoryChip extends StatelessWidget {
             width: 16,
             height: 16,
             decoration: BoxDecoration(
-              color: _fillFor(category),
+              color: _fillFor(category.category),
               borderRadius: BorderRadius.circular(5),
-              border: Border.all(color: _borderFor(category)),
+              border: Border.all(color: _borderFor(category.category)),
             ),
           ),
           const SizedBox(width: AppSpacing.sm),
           Text(
-            '${category.label} ? ${CurrencyFormatter.cop(category.price)}',
+            '${category.category.label} · ${CurrencyFormatter.cop(category.price)}',
             style: const TextStyle(
               fontSize: 10.5,
               fontWeight: FontWeight.w600,

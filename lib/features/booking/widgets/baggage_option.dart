@@ -28,4 +28,19 @@ extension BaggageOptionInfo on BaggageOption {
         return 30000;
     }
   }
+
+  /// Etiqueta enviada en `extras` al crear la reserva
+  /// (`POST /booking/create` espera una LISTA de strings cortos). El
+  /// equipaje incluido no genera extra, por eso se filtra el vacío en
+  /// [LegBooking.bookingExtras].
+  String get extraTag {
+    switch (this) {
+      case BaggageOption.included:
+        return '';
+      case BaggageOption.extra10kg:
+        return 'BAGGAGE_EXTRA_10KG';
+      case BaggageOption.extra20kg:
+        return 'BAGGAGE_EXTRA_20KG';
+    }
+  }
 }

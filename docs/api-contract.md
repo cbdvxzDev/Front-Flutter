@@ -3,48 +3,86 @@
 Este documento es el acuerdo entre Flutter y backend para el proyecto
 universitario. La app usa JSON y todas las rutas parten de:
 
-`{BASE_URL}/v1`
+`{BASE_URL}/api/v1`
 
 La URL por defecto del backend (Spring Boot) es
 `http://localhost:8080`, así que la base completa queda
-`http://localhost:8080/v1`. Flutter SIEMPRE consume la API real: no
+`http://localhost:8080/api/v1`. Flutter SIEMPRE consume la API real: no
 existe modo mock en la app.
+
+> **OJO con el prefijo `/api`:** vive en `API_BASE_URL`, NO dentro de
+> los endpoints. Si un endpoint llevara `/api/v1` adelante, la petición
+> iría a `.../api/v1/api/v1/...` y el backend respondería 401.
 
 > ¿Dudas sobre qué URL usar (localhost, IP del emulador, puerto) o
 > cómo probar un endpoint sin depender de Flutter? Ver
 > [connection-guide.md](connection-guide.md), tiene un ejemplo real con
-> `curl` para `/auth/login`.
+> `curl` para `/users/login`.
+
+> **Aviso:** las secciones de **Reservas y pago simulado** (`/bookings`,
+> `/payments/confirm`, `/reservations`) y varias filas del resumen describen
+> el diseño anterior. La fuente de verdad de las rutas que usa hoy la app es
+> `lib/core/network/api_contracts.dart` (`/booking/create`, `/booking/my`,
+> `/flights/{flightId}/seats`, `/events`, `/favorites`, `/recommendations`, etc.).
 
 ## Resumen rapido de endpoints (orden sugerido de implementacion)
 
+Estas son las rutas que expone el backend real hoy. Las que faltan
+están marcadas como **no implementado** en el backend: la app las
+tolera (el error queda aislado y no tumba la pantalla) pero no tienen
+datos.
+
 | # | Metodo | Ruta | Requiere token | Notas |
 |---|--------|------|:---:|-------|
-| 1 | POST | `/auth/register` | No | Crea usuario y ya devuelve token |
-| 2 | POST | `/auth/login` | No | |
-| 3 | GET | `/auth/me` | Si | |
-| 4 | PUT | `/auth/me` | Si | Editar perfil |
-| 5 | POST | `/auth/change-password` | Si | |
-| 6 | POST | `/auth/forgot-password` | No | Instrucciones de recuperación por correo |
-| 7 | POST | `/auth/google` | No | Login con Google (envía JWT de Google) |
-| 8 | POST | `/auth/apple` | No | Login con Apple (envía JWT de Apple) |
-| 9 | GET | `/airports` | No | |
-| 10 | GET | `/promotions` | No | |
-| 11 | GET | `/destinations` | No | |
-| 12 | GET | `/flights/search` | No | Query params, ver seccion Vuelos |
-| 13 | GET | `/flights/{flightId}` | No | |
-| 14 | POST | `/bookings` | Si | Campo de monto: `totalPrice` |
-| 15 | POST | `/payments/confirm` | Si | Campo de monto: `amount` (distinto al anterior) |
-| 16 | GET | `/reservations` | Si | Filtra por el usuario del token, NO por query param |
-| 17 | GET | `/reservations/{reservationId}` | Si ||
-| 18 | GET | `/insights/community` | Si |Comparación agregada del usuario vs. la comunidad. Pendiente de definir formato final con Python |
+| 1 | POST | `/users/register` | No | Responde 201 con el cuerpo VACÍO: el token se pide con un login después |
+| 2 | POST | `/users/login` | No | Responde `{"token": "<jwt>"}`, sin envoltorio `data` y sin objeto de usuario |
+| 3 | GET | `/users/verify` | No | Verificación de correo (`?verificationCode=`) |
+| 4 | POST | `/auth/google` | No | Login con Google (envía JWT de Google). Responde `{"token": ...}` |
+| 5 | GET | `/locations/` | No | Catálogo de destinos **y** aeropuertos. **La barra final es obligatoria** |
+| 6 | GET | `/flights/search` | No | Query params, ver seccion Vuelos. Responde un ARRAY suelto |
+| 7 | POST | `/flight` | Si | Crear reserva |
+| 8 | GET | `/boarding/searchAll` | Si | |
+| 9 | GET | `/promotions` | No | Slider de Home; array suelto con SOLO las promociones activas, generadas desde los vuelos |
+| — | POST | `/auth/apple` | No | *No implementado* en el backend |
+| 10 | GET | `/users/me` | Si | Perfil de la cuenta autenticada: `{id, fullName, email, avatarUrl}` |
+| 11 | PUT | `/users/me` | Si | Actualiza nombre/correo. Responde el perfil + un `token` nuevo (el JWT usa el correo como sujeto) |
+| 12 | POST | `/auth/change-password` | Si | Cambia la contraseña; exige `currentPassword` y `newPassword` (8-72 caracteres) |
+| 13 | POST | `/auth/forgot-password` | No | Genera un código de recuperación (el envío de correo está simulado en el log). Siempre responde 200 |
+| 14 | POST | `/auth/reset-password` | No | Restablece la contraseña con el código de 6 dígitos; el código es de un solo uso |
+| — | GET | `/flights/{flightId}` | No | *No implementado* |
+| — | GET | `/insights/community` | Si | *No usado por la app: la llamada fue eliminada* |
 
 Todas las rutas con "Requiere token" esperan el header
 `Authorization: Bearer <token>` con el `token` recibido en login/registro.
 
+## Formato de las respuestas
+
+El backend usa Spring Boot con Problem Details RFC 7807 para los
+errores y `Page<T>` de Spring Data para las listas paginadas. Es decir:
+**NO** usa el envoltorio `{success, message, data}` del contrato
+anterior.
+
+| Concepto | Formato real | Cómo lo lee la app |
+|----------|--------------|--------------------|
+| Lista paginada | `{"content": [...], "page": {...}}` | `response['content']` (con fallback a `data`) |
+| Lista simple | `[...]` (array suelto) | `response['data']` (el `ApiClient` lo envuelve) |
+| Error | `{"title": "...", "status": 401, "detail": "..."}` | `detail` (fallback a `message` y a `title`) |
+| Dinero | Objeto `Money` de Joda (`amountMajor`, `amount`, `currencyUnit`) | `amountMajor` (ya en COP) |
+
+El JWT que devuelve el login trae los claims `sub` (correo), `id`
+(identificador del usuario) e `exp` (vencimiento). La app los usa para
+reconstruir el usuario y para decidir si una sesión guardada sigue
+vigente; al arrancar, además, refresca el perfil con `GET /users/me`.
+
 > **CORS (solo si usan Flutter Web):** el navegador bloquea peticiones
-> cross-origin. Si la app corre en Chrome/Edge, Spring Boot debe
-> permitir el origen (p. ej. `@CrossOrigin(origins = "*")` o un
-> `CorsFilter` global). No afecta a escritorio, emulador ni teléfono.
+> cross-origin. Como `flutter run -d chrome` sirve la app en un puerto
+> distinto al del backend, el backend debe permitir ese origen. La
+> configuración actual (`Config/CorsConfig.java`) usa
+> `setAllowedOrigins(...)` con una lista explícita. Ojo: el puerto de
+> Flutter Web cambia en cada ejecución — conviene fijar uno con
+> `flutter run -d chrome --web-port=52345` y agregarlo a la lista, o
+> usar `setAllowedOriginPatterns(List.of("http://localhost:[*]"))`.
+> No afecta a escritorio, emulador ni teléfono.
 
 ## Reglas generales
 
@@ -61,66 +99,49 @@ Todas las rutas con "Requiere token" esperan el header
 - El campo `flight` de una reserva incluye SIEMPRE `fares` (plural,
   lista de tarifas del vuelo). El `fare` a nivel de reserva (singular)
   es la tarifa que el pasajero eligió.
-- Respuesta exitosa:
+- Respuesta con error: el backend usa **Problem Details RFC 7807**:
 
 ```json
 {
-  "success": true,
-  "message": "Operation completed",
-  "data": {}
+  "type": "about:blank",
+  "title": "No autenticado",
+  "status": 401,
+  "detail": "Credenciales invalidas",
+  "instance": "/api/v1/users/login"
 }
 ```
 
-- Respuesta con error:
-
-```json
-{
-  "success": false,
-  "message": "Descripcion del error",
-  "errors": {}
-}
-```
-
-> Si el backend responde HTTP 2xx con `success: false`, Flutter lo
-> trata como error y muestra `message` — úselo para errores de negocio
-> (ej. credenciales inválidas en un 200).
+> Flutter muestra `detail` (con fallback a `message` y luego a
+> `title`), así que `detail` es el campo donde debe ir el texto que ve
+> la persona en la app.
+>
+> El backend todavía acepta el envoltorio `{success, message}`: si en
+> algún momento se usa, Flutter lo sigue soportando y trata
+> `success: false` como error aunque el HTTP sea 2xx.
 
 ## Autenticacion
 
-### `POST /auth/register`
+> El backend expone el login y el registro bajo `/users`, **no** bajo
+> `/auth`. Y la respuesta es pelada: `{"token": "..."}`, sin envoltorio
+> `data` y sin objeto de usuario.
+
+### `POST /users/register`
 
 Request:
 
 ```json
 {
-  "fullName": "Nombre del usuario",
   "email": "usuario@example.com",
   "password": "123456"
 }
 ```
 
-Response `201`:
+Response `201` con el cuerpo **vacío**. La cuenta queda creada y sin
+verificar, pero el token no se entrega aquí: hay que hacer login
+después. Si el correo ya existe, responde `409` con
+`detail: "El email ya esta registrado"`.
 
-```json
-{
-  "success": true,
-  "message": "User created",
-  "data": {
-    "token": "jwt-token",
-    "user": {
-      "id": "user-id",
-      "fullName": "Nombre del usuario",
-      "email": "usuario@example.com"
-    }
-  }
-}
-```
-
-> El objeto `user` ya no incluye ningún campo de rol: la app no
-> distingue cuentas de administrador, todas las cuentas autenticadas
-> son pasajeros con exactamente las mismas pantallas y permisos.
-
-### `POST /auth/login`
+### `POST /users/login`
 
 Request:
 
@@ -131,24 +152,84 @@ Request:
 }
 ```
 
-Response `200`: misma estructura de registro.
+Response `200`:
 
-### `GET /auth/me`
+```json
+{
+  "token": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyQGV4YW1wbGUuY29tIiwiaWQiOiJ1c3JfMDAxIn0.firma"
+}
+```
 
-Devuelve el usuario autenticado. Requiere token.
+El JWT trae los claims `sub` (correo), `id` (identificador del usuario)
+e `exp` (vencimiento). La app los lee para reconstruir el usuario —el
+backend no devuelve un objeto de usuario— y para decidir si una sesión
+guardada sigue vigente.
 
-### `PUT /auth/me`
+Con credenciales incorrectas responde `401` con Problem Details:
 
-Actualiza el nombre y correo del usuario autenticado. Requiere token.
+```json
+{
+  "type": "about:blank",
+  "title": "No autenticado",
+  "status": 401,
+  "detail": "Credenciales invalidas",
+  "instance": "/api/v1/users/login"
+}
+```
+
+### `GET /users/verify`
+
+Verificación de correo. Query param `verificationCode`. Sin token.
+
+### `GET /users/me`
+
+Perfil de la cuenta autenticada. Requiere token.
+
+Response `200`:
+
+```json
+{
+  "id": "usr_001",
+  "fullName": "Alejandro Torres",
+  "email": "usuario@example.com",
+  "avatarUrl": null
+}
+```
+
+Si la cuenta es antigua y no tiene nombre guardado, `fullName` viaja
+como cadena vacía (nunca `null`).
+
+### `PUT /users/me`
+
+Actualiza el nombre visible y el correo de la cuenta autenticada.
+Requiere token.
 
 Request:
 
 ```json
 {
-  "fullName": "Nombre actualizado",
+  "fullName": "Alejandro Torres",
   "email": "usuario@example.com"
 }
 ```
+
+Response `200`: el mismo perfil actualizado **más un `token` nuevo**:
+
+```json
+{
+  "id": "usr_001",
+  "fullName": "Alejandro Torres",
+  "email": "usuario@example.com",
+  "token": "eyJhbGciOiJIUzI1NiJ9..."
+}
+```
+
+> El JWT usa el correo como sujeto, así que si la persona cambia su
+> correo el token anterior deja de valer. El backend emite uno nuevo en
+> cada `PUT` y la app lo guarda para no perder la sesión.
+>
+> Si el correo nuevo ya pertenece a otra cuenta responde `409` con
+> `detail: "El email ya esta registrado"`.
 
 ### `POST /auth/change-password`
 
@@ -158,17 +239,29 @@ Request:
 
 ```json
 {
-  "currentPassword": "123456",
-  "newPassword": "654321"
+  "currentPassword": "12345678",
+  "newPassword": "87654321"
 }
+```
+
+- `newPassword` debe tener entre 8 y 72 caracteres (el máximo es el
+  límite de BCrypt).
+- Si la cuenta se creó solo con Google/Apple y no tiene contraseña
+  propia, responde `400` pidiendo iniciar sesión con el proveedor.
+- Si `currentPassword` no coincide, responde `400` con
+  `detail: "La contrasena actual no es correcta"`.
+
+Response `200`:
+
+```json
+{ "success": true, "message": "Contrasena actualizada" }
 ```
 
 ### `POST /auth/forgot-password`
 
 Pide enviar instrucciones de recuperación de contraseña a un correo.
-NO requiere token. El backend DEBE responder siempre con éxito aunque
-el correo no exista (para no filtrar qué correos están registrados);
-el envío real del correo puede quedar simulado en el backend.
+NO requiere token. Siempre responde `200`, exista o no la cuenta, para
+no filtrar qué correos están registrados.
 
 Request:
 
@@ -183,8 +276,42 @@ Response `200`:
 ```json
 {
   "success": true,
-  "message": "Si el correo existe, recibirás instrucciones"
+  "message": "Si el correo existe, recibiras instrucciones"
 }
+```
+
+> El backend genera un código de 6 dígitos con vencimiento de 30
+> minutos. Como no hay servidor SMTP configurado, el envío del correo
+> está simulado: el código se guarda en la cuenta y se escribe en el
+> log del servidor.
+
+### `POST /auth/reset-password`
+
+Restablece la contraseña usando el código de recuperación. NO requiere
+token (quien olvidó su contraseña no puede autenticarse).
+
+Request:
+
+```json
+{
+  "email": "usuario@example.com",
+  "code": "123456",
+  "newPassword": "87654321"
+}
+```
+
+- `code` debe tener exactamente 6 dígitos.
+- `newPassword` debe tener entre 8 y 72 caracteres.
+- El código es de **un solo uso**: al aceptarse se borra junto con su
+  vencimiento.
+- Un correo inexistente, un código equivocado y un código vencido
+  responden igual (`400`, `detail: "El codigo es invalido o ha expirado"`)
+  para no filtrar qué correos están registrados.
+
+Response `200`:
+
+```json
+{ "success": true, "message": "Contrasena actualizada" }
 ```
 
 ### `POST /auth/google`
@@ -221,46 +348,129 @@ Request:
 }
 ```
 
-Response `200`: misma estructura que `/auth/login`.
+Response `200`: `{"token": "..."}`, misma estructura que `/users/login`.
 
 ## Home
 
-### `GET /airports`
+### `GET /locations/`
 
-Response `data`:
+El catálogo de destinos y aeropuertos. Ver la sección
+[`GET /locations/`](#get-locations) para el formato completo de la
+respuesta (`{content, page}`).
 
-```json
-[
-  {
-    "code": "BOG",
-    "city": "Bogota",
-    "country": "Colombia",
-    "airportName": "El Dorado"
-  }
-]
-```
+> No existe un `/airports` separado: es el mismo recurso. La app pide
+> los airports y los destinos al mismo endpoint.
 
 ### `GET /promotions`
 
+Promociones para el slider de Home. **Ruta pública: no pide token.**
+
+La respuesta es un **ARRAY suelto** (no paginado; el `ApiClient` lo
+envuelve en `data`) y trae SOLO las promociones con `active: true`, en
+el orden en que deben mostrarse. Si no hay ninguna, responde `[]` y el
+slider simplemente no se pinta.
+
+**Las promociones se generan solas a partir de los vuelos** (no hay
+seed estático): `PromotionService` toma los vuelos `ACTIVE` de los
+próximos 90 días, los agrupa por ruta y publica las 6 mejores según un
+puntaje mixto (descuento + baratura + directo + destino featured). Se
+regeneran con un cron diario (03:55, `royal.promotions.refresh-cron`),
+al servir si los documentos tienen más de 6 horas, y a mano con
+`POST /internal/promotions/refresh`. Si no hay ningún vuelo
+utilizable se conservan las promociones actuales (no se vacía el
+slider).
+
+Dos reglas anti-repetición: **una sola tarjeta por ciudad destino**
+(el ranking elige qué ruta la representa) y el badge `% OFF` **solo en
+la mejor oferta** de la muestra — el resto de las tarjetas muestra
+`Desde COP ...`.
+
+Al tocar una tarjeta el front navega a los resultados de
+`origin` → `destination` en la fecha `departureDate`: por eso la fecha
+viaja en la respuesta, para que la búsqueda siempre aterrice en un día
+con vuelos reales. Para ocultar una promoción se pone `active: false`
+en la base, NO se borra el documento (el refresh conserva ese campo
+manual).
+
 Response `data`:
 
 ```json
 [
   {
-    "id": "promo_001",
-    "title": "Cartagena desde",
-    "subtitle": "Fin de semana con tarifas especiales",
-    "discountLabel": "Desde COP 245000",
+    "id": "promo_BOG_CTG",
+    "title": "Ofertas a Cartagena",
+    "subtitle": "Vuelos directos desde Bogotá",
+    "discountLabel": "Hasta 30% OFF",
     "origin": "BOG",
     "destination": "CTG",
+    "departureDate": "2026-11-15",
     "active": true
   }
 ]
 ```
 
-### `GET /destinations`
+Campos:
 
-Devuelve destinos populares usando el mismo formato de aeropuerto.
+- `title`, `subtitle`, `discountLabel`: los tres textos que pinta la
+  tarjeta (el badge mide ~11.5px: mantenerlo corto).
+- `origin`, `destination`: códigos IATA de la ruta que promete la
+  tarjeta.
+- `departureDate`: fecha (`yyyy-MM-dd`) del vuelo más barato de la
+  ruta — es el vuelo cuyo precio publica el badge. Puede venir `null`
+  en documentos antiguos: el front entonces cae a la fecha elegida en
+  el buscador.
+- `active`: el endpoint solo devuelve `true`; se conserva en el shape
+  porque el front lo revisa (`item['active'] != false`).
+
+### `GET /locations/`
+
+Catálogo de destinos **y** aeropuertos. Es el único catálogo del
+backend: la app lo usa tanto para los destinos populares de Home como
+para el selector de origen/destino del buscador.
+
+**La barra final es obligatoria**: el controller mapea
+`@GetMapping("/")` sobre `@RequestMapping("/api/v1/locations")` y
+Spring Boot 4 ya no hace *matching* con barra opcional, así que
+`GET /locations` (sin barra) responde **404**.
+
+Query parameters:
+
+- `page`: número de página, empezando en cero. Por defecto `0`.
+- `size`: cantidad de destinos por página. Por defecto `10`, máximo `50`.
+- `featured`: si es `true`, devuelve solo los destacados. Por defecto
+  `false`.
+
+Respuesta (`Page<LocationDTO>` de Spring Data):
+
+```json
+{
+  "content": [
+    {
+      "locationID": "6ad58b1754ba06e9d564c123",
+      "cityName": "Madrid",
+      "countryName": "España",
+      "iataCode": "MAD",
+      "airportName": "Aeropuerto Adolfo Suárez Madrid-Barajas",
+      "cheapestPrice": {
+        "amount": 160000.00,
+        "amountMajor": 160000,
+        "amountMinor": 16000000,
+        "currencyUnit": { "code": "COP", "decimalPlaces": 2, "symbol": "$" }
+      },
+      "featured": true,
+      "climate": "Mediterráneo continentalizado",
+      "bestDate": "Marzo - Mayo / Septiembre - Noviembre",
+      "activities": ["Arte", "Museos", "Gastronomía"],
+      "rating": 3.0
+    }
+  ],
+  "page": { "size": 10, "number": 0, "totalElements": 3, "totalPages": 1 }
+}
+```
+
+Los nombres del DTO (`iataCode`, `cityName`, `countryName`) NO coinciden
+con los del modelo de la app (`code`, `city`, `country`): el parser
+traduce de un juego al otro.
 
 ## Vuelos
 
@@ -274,11 +484,21 @@ Query parameters:
   formato `yyyy-MM-dd`.
 - `passengers`: total de pasajeros (adultos + niños + infantes).
 
-Cada vuelo debe incluir `id`, `airline`, `flightNumber`, `aircraft`,
-`origin` (objeto aeropuerto), `destination` (objeto aeropuerto),
-`departureTime`, `arrivalTime`, `stops` y `fares` (lista). Cada tarifa
-incluye `travelClass` (nombre de enum, ver Reglas generales),
-`tierName`, `price`, `seatsAvailable` y `benefits`.
+La respuesta es un **ARRAY suelta** (no un objeto envuelto).
+
+Cada vuelo (`FlightDTO`) incluye `flightID`, `airline`, `ticketPrice`
+(objeto `Money`), `duration`, `flightNumber`, `aircraft`,
+`departureLocation` y `arrivalLocation` (ambos `LocationDTO`),
+`departureDate`, `arrivalDate`, `scales` y `availableFares` (lista de
+`FaresDTO`).
+
+Cada tarifa (`FaresDTO`) incluye `feeID`, `travelClass` (nombre de enum,
+ver Reglas generales), `tierName`, `priceDifference`, `seatsAvailable`,
+`benefits` (lista de textos) y `price` (objeto `Money`).
+
+> Estos nombres tampoco coinciden con los del modelo de la app
+> (`id`/`origin`/`destination`/`departureTime`/`stops`/`fares`): el
+> parser acepta los dos juegos de nombres.
 
 ### `GET /flights/{flightId}`
 
@@ -471,55 +691,23 @@ Notas importantes:
 Devuelve el detalle de una reserva confirmada con la MISMA forma de
 `GET /reservations`, pero `data` es un único objeto reserva (no lista).
 
-### `GET /insights/community` (pendiente de definir con el equipo)
+### `GET /insights/community` (NO usada por la app)
 
-**Es la unica parte remota del modulo "Tu Perfil de Viajero".** El
-arquetipo del usuario (Cazador de Ofertas, Explorador, Viajero Frecuente,
-etc.) se calcula 100% localmente en Flutter con un algoritmo de
-clustering (nearest-centroid) sobre el historial de reservas que YA vive
-en memoria tras el login — no necesita red ni backend. Esta ruta solo
-sirve para la SEGUNDA parte de la pantalla: comparar al usuario contra el
-resto de la comunidad, dato que Flutter no puede calcular por si solo
-porque requiere agregados de todos los usuarios.
+Esta ruta **dejo de usarse en el frontend**: se eliminaron
+`CommunityInsightsService`, la constante `ApiEndpoints.communityInsights`,
+el modelo `CommunityInsights` y la sección "Comparación con la comunidad"
+de `TravelerProfileScreen`.
 
-No existen cuentas de administrador ni una vista distinta por rol —
-cualquier cuenta autenticada consulta esta misma ruta y recibe la misma
-comparacion agregada (promedios globales, no datos de otros usuarios en
-particular).
+Toda la pestaña "Para ti" se resuelve sin esta llamada:
 
-Resumen de mineria de datos que Spring Boot arma consultando internamente
-al servicio de Python **bajo demanda** (no corre 24/7, se calcula solo
-cuando se solicita). Flutter nunca llama a Python directamente, solo
-consume esta ruta del backend principal. Exige el header de autorizacion
-con el token del usuario.
+- Arquetipo y dashboard personal → cálculo 100% local
+  (`TravelerProfileRepository.classify` sobre `ReservationsStore`).
+- Preferencias declaradas → `GET`/`PUT /users/me/preferences`.
+- Recomendaciones → `GET /recommendations`.
 
-El formato exacto de campos aun no esta confirmado con el equipo de
-Python/Spring Boot; el siguiente JSON es un ejemplo de referencia que
-Flutter espera recibir (ver
-`lib/features/traveler_profile/repository/traveler_profile_repository.dart`
-y `CommunityInsights` en `lib/models/traveler_profile_model.dart`):
-
-- `averageTripsPerUser`: promedio de viajes por usuario en toda la
-  comunidad, para comparar contra `totalTrips` del usuario actual.
-- `tripsPercentile`: percentil (0.0 a 1.0) en el que queda el usuario
-  actual respecto al resto de viajeros.
-- `trendingDestinationCity`: ciudad destino que mas esta creciendo en
-  reservas dentro de la comunidad esta temporada.
-
-```json
-{
-  "success": true,
-  "data": {
-    "averageTripsPerUser": 3.4,
-    "tripsPercentile": 0.72,
-    "trendingDestinationCity": "Cartagena"
-  }
-}
-```
-
-Cuando el equipo confirme el modelo real (agregados desde base de datos,
-calculo periodico en Python, etc.), actualizar este contrato y el parser
-en `lib/models/traveler_profile_model.dart` (clase `CommunityInsights`).
+Si más adelante el equipo implementa el agregado global, habría que
+volver a crear la constante en `ApiEndpoints`, su servicio y la tarjeta
+de comparación.
 
 ## Orden de implementacion recomendado
 
@@ -530,8 +718,7 @@ en `lib/models/traveler_profile_model.dart` (clase `CommunityInsights`).
 5. Payment confirm simulado.
 6. Reservations y reservation detail.
 7. Forgot-password (recuperación de contraseña).
-8. Insights de comunidad (una vez Python/Spring Boot definan el calculo agregado real).
 
 Flutter ya está escrito contra estas rutas: en cuanto Spring Boot
-responda con el formato de este contrato en `http://localhost:8080/v1`,
-la app funciona sin cambios de código.
+responda con el formato de este contrato en
+`http://localhost:8080/api/v1`, la app funciona sin cambios de código.

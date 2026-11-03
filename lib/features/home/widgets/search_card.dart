@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'package:royal_airlines/core/theme/app_colors.dart';
 import 'package:royal_airlines/core/theme/app_spacing.dart';
 import 'package:royal_airlines/features/flights/controller/flight_controller.dart';
@@ -8,6 +9,7 @@ import 'package:royal_airlines/features/home/widgets/passenger_selector.dart';
 import 'package:royal_airlines/features/home/widgets/selector_field.dart';
 import 'package:royal_airlines/features/home/widgets/trip_type_selector.dart';
 import 'package:royal_airlines/models/airport_model.dart';
+import 'package:royal_airlines/services/user_event_tracker.dart';
 import 'package:royal_airlines/shared/widgets/custom_button.dart';
 
 /// SearchCard
@@ -63,6 +65,27 @@ class SearchCard extends StatelessWidget {
       departureDate: controller.departureDate!,
       returnDate: controller.returnDate,
       passengers: controller.passengers,
+    );
+
+    // Señal más barata y más valiosa del recomendador: qué buscó la
+    // persona, con qué y cuántas veces. Solo sale si hay
+    // consentimiento de tracking (ver UserEventTracker).
+    context.read<UserEventTracker>().track(
+      'search',
+      context: 'home',
+      payload: {
+        'origin': params.origin.code,
+        'destination': params.destination.code,
+        'departureDate':
+            params.departureDate.toIso8601String().split('T').first,
+        if (params.returnDate != null)
+          'returnDate': params.returnDate!.toIso8601String().split('T').first,
+        'adults': '${params.passengers.adults}',
+        'children': '${params.passengers.children}',
+        'tripType':
+            params.tripType == TripType.roundTrip ? 'ROUND_TRIP' : 'ONE_WAY',
+        'source': 'search_form',
+      },
     );
 
     Navigator.of(context).push(

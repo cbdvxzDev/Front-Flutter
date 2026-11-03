@@ -91,10 +91,10 @@ class _RegisterFormState extends State<RegisterForm> {
               CustomTextField(
                   controller: _passwordController,
                   label: 'Contraseña',
-                  hint: 'Mínimo 6 caracteres',
+                  hint: 'Mínimo 8 caracteres',
                   icon: Icons.lock_outline,
                   isPassword: true,
-                  validator: (v) => Validators.password(v)),
+                  validator: (v) => Validators.password(v, minLength: 8)),
               const SizedBox(height: AppSpacing.lg),
               CustomTextField(
                 controller: _confirmPasswordController,

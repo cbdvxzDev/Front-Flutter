@@ -73,7 +73,6 @@ void main() {
           travelClass: TravelClass.economy,
           tierName: 'Basic',
           price: price,
-          seatsAvailable: 9,
           benefits: const ['Bolso o mochila'],
         ),
       ],
@@ -133,7 +132,6 @@ void main() {
                 travelClass: TravelClass.economy,
                 tierName: 'Basic',
                 price: 100000,
-                seatsAvailable: 9,
                 benefits: [],
               )
             ],
@@ -153,7 +151,6 @@ void main() {
                 travelClass: TravelClass.economy,
                 tierName: 'Basic',
                 price: 100000,
-                seatsAvailable: 9,
                 benefits: [],
               )
             ],
@@ -260,7 +257,6 @@ class _RetryableFakeRepository extends FlightRepository {
             travelClass: TravelClass.economy,
             tierName: 'Basic',
             price: 100000,
-            seatsAvailable: 9,
             benefits: [],
           )
         ],

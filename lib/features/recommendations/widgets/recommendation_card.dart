@@ -3,6 +3,7 @@ import 'package:royal_airlines/core/theme/app_colors.dart';
 import 'package:royal_airlines/core/theme/app_spacing.dart';
 import 'package:royal_airlines/core/theme/app_theme.dart';
 import 'package:royal_airlines/core/utils/currency_formatter.dart';
+import 'package:royal_airlines/features/favorites/widgets/favorite_button.dart';
 import 'package:royal_airlines/models/recommendation_model.dart';
 
 /// RecommendationCard
@@ -87,6 +88,16 @@ class RecommendationCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: AppSpacing.md),
+                // El id REAL (`Location.locationID`) viene en el
+                // resultado cuando la lista es del backend; el motor
+                // local no lo conoce y el corazón resuelve el id por
+                // `code` contra el catálogo del FavoritesController.
+                FavoriteButton(
+                  hint: result.locationId,
+                  code: destination.code,
+                  tooltip: 'Guardar destino',
+                ),
+                const SizedBox(width: AppSpacing.xs),
                 _AffinityBadge(percent: result.affinityPercent),
               ],
             ),
@@ -99,25 +110,30 @@ class RecommendationCard extends StatelessWidget {
                   _InterestTag(label: interest.label),
               ],
             ),
-            const SizedBox(height: AppSpacing.md),
-            Row(
-              children: [
-                const Icon(
-                  Icons.payments_outlined,
-                  size: 15,
-                  color: AppColors.textTertiary,
-                ),
-                const SizedBox(width: AppSpacing.xs),
-                Text(
-                  'Desde ${CurrencyFormatter.cop(destination.averagePriceCop)}',
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textSecondary,
+            // Precio solo si el perfil lo conoce: los destinos que
+            // vienen del backend sin catálogo curado no tienen
+            // precio promedio y "COP 0" sería mentira.
+            if (destination.averagePriceCop > 0) ...[
+              const SizedBox(height: AppSpacing.md),
+              Row(
+                children: [
+                  const Icon(
+                    Icons.payments_outlined,
+                    size: 15,
+                    color: AppColors.textTertiary,
                   ),
-                ),
-              ],
-            ),
+                  const SizedBox(width: AppSpacing.xs),
+                  Text(
+                    'Desde ${CurrencyFormatter.cop(destination.averagePriceCop)}',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ],
             if (result.reasons.isNotEmpty) ...[
               const SizedBox(height: AppSpacing.md),
               for (final reason in result.reasons.take(2))

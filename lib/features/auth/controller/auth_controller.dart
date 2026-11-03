@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
+import 'package:royal_airlines/core/network/jwt_claims.dart';
 import 'package:royal_airlines/models/user_model.dart';
+import 'package:royal_airlines/services/push_notification_service.dart';
 import 'package:royal_airlines/services/auth_service.dart';
 import 'package:royal_airlines/services/session_storage.dart';
 
@@ -87,13 +89,15 @@ class AuthController extends ChangeNotifier {
   /// Si hay un usuario guardado, la app entra directo sin pedir login;
   /// si no, el flujo normal (Login) continúa igual.
   ///
-  /// Se valida contra el backend (`GET /auth/me`) con el token guardado:
-  /// - Si el backend responde 401 (token expirado/revocado), se borra la
-  ///   sesión guardada y se pide login de nuevo.
-  /// - Si el backend no responde (caído o sin internet), se conserva la
-  ///   sesión guardada para no dejar al usuario fuera de la app por una
-  ///   falla del servidor; los endpoints protegidos mostrarán su propio
-  ///   error cuando intenten conectarse.
+  /// Se intenta refrescar el perfil contra el backend
+  /// (`GET /users/me`) con el token guardado, pero la vigencia de la
+  /// sesión NO se decide solo por ese código HTTP:
+  /// - Si el token guardado está VENCIDO (su claim `exp` ya pasó), se
+  ///   borra la sesión y se pide login de nuevo.
+  /// - Si el backend no responde (caído o sin internet), o responde 401
+  ///   con un token aún vigente, se conserva la sesión guardada para no
+  ///   dejar al usuario fuera de la app por un detalle del servidor; los
+  ///   endpoints protegidos mostrarán su propio error al conectarse.
   Future<void> tryRestoreSession() async {
     // Todo el proceso va en try/finally: si loadUser o el parseo del
     // perfil fallan con algo inesperado (no AuthException), la app DEBE
@@ -103,13 +107,27 @@ class AuthController extends ChangeNotifier {
       final savedUser = await _sessionStorage.loadUser();
       if (savedUser != null) {
         try {
-          _currentUser = await _authService.getProfile();
+          final fresh = await _authService.getProfile();
+          // Las cuentas antiguas pueden no tener nombre guardado en el
+          // backend: se conserva el del dispositivo en vez de borrarlo
+          // con una cadena vacía.
+          _currentUser = fresh.fullName.trim().isEmpty
+              ? fresh.copyWith(fullName: savedUser.fullName)
+              : fresh;
           _status = AuthStatus.success;
           _isGuest = false;
         } on AuthException catch (e) {
-          if (e.statusCode == 401) {
+          final token = await _sessionStorage.loadToken();
+          final expired = JwtClaims.tryParse(token)?.isExpired ?? true;
+
+          if (e.statusCode == 401 && expired) {
+            // Token vencido de verdad: hay que pedir login otra vez.
             await _sessionStorage.clear();
           } else {
+            // El backend no responde, o rechazó el token por un motivo
+            // distinto a la expiración. Si el token sigue vigente, la
+            // sesión se conserva: echarla sería dejar al usuario fuera
+            // por un detalle del servidor.
             _currentUser = savedUser;
             _status = AuthStatus.success;
             _isGuest = false;
@@ -319,10 +337,50 @@ class AuthController extends ChangeNotifier {
     await _authService.requestPasswordReset(email: email);
   }
 
+  /// Restablece la contraseña con el código de recuperación.
+  ///
+  /// Se usa sin sesión iniciada, así que no toca [currentUser]: solo
+  /// expone el estado de la operación para la pantalla que lo consuma.
+  Future<void> resetPassword({
+    required String email,
+    required String code,
+    required String newPassword,
+  }) async {
+    _profileStatus = ProfileUpdateStatus.loading;
+    _profileErrorMessage = null;
+    notifyListeners();
+
+    try {
+      await _authService.resetPassword(
+        email: email,
+        code: code,
+        newPassword: newPassword,
+      );
+      _profileStatus = ProfileUpdateStatus.success;
+    } on AuthException catch (e) {
+      _profileStatus = ProfileUpdateStatus.error;
+      _profileErrorMessage = e.message;
+      rethrow;
+    } finally {
+      notifyListeners();
+    }
+  }
+
   /// Cierra sesión: borra tanto el estado en memoria como la sesión
   /// guardada en disco. Es la ÚNICA forma en que la app vuelve a pedir
   /// login — nunca por cerrar/reabrir la app.
   Future<void> logout() async {
+    // ANTES de borrar la sesión: dar de baja el dispositivo necesita el JWT.
+    // Con tope de 3 s para que cerrar sesión sin red no se quede colgado; si
+    // no alcanza, el próximo usuario que inicie sesión en este teléfono se
+    // queda con el token (el PUT lo reasigna).
+    try {
+      await PushNotificationService.instance
+          .unregister()
+          .timeout(const Duration(seconds: 3));
+    } catch (_) {
+      // Un fallo de push nunca debe impedir cerrar sesión.
+    }
     await _authService.logout();
     await _sessionStorage.clear();
     _currentUser = null;

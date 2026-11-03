@@ -17,6 +17,7 @@ migrate_working_dir/
 *.ipr
 *.iws
 .idea/
+env.json
 
 # The .vscode folder contains launch configuration and tasks you configure in
 # VS Code which you may wish to be included in version control, so this line
@@ -43,3 +44,18 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Kotlin / Gradle (Android)
+.kotlin/
+android/.kotlin/
+android/build/
+
+# Secretos y configuración local: NO subir al repositorio.
+# Para cada archivo hay una plantilla *.example que sí se versiona.
+env.json
+android/app/google-services.json
+ios/Runner/GoogleService-Info.plist
+macos/Runner/GoogleService-Info.plist
+key.properties
+*.jks
+*.keystore

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:royal_airlines/core/theme/app_colors.dart';
 import 'package:royal_airlines/core/theme/app_spacing.dart';
+import 'package:royal_airlines/core/theme/app_theme.dart';
 import 'package:royal_airlines/features/booking/controller/trip_booking_controller.dart';
 import 'package:royal_airlines/features/booking/screens/checkout_screen.dart';
 import 'package:royal_airlines/features/booking/widgets/baggage_selector.dart';
@@ -53,6 +54,9 @@ class _LegBookingScreenState extends State<LegBookingScreen> {
     // antes de que cualquier widget hijo (FareSelector, SeatSelector)
     // dispare cambios sobre él.
     widget.tripController.setCurrentLeg(widget.legType);
+    // Descarga el mapa REAL de asientos del vuelo
+    // (`GET /flights/{flightId}/seats`) con el que se pinta la cabina.
+    widget.tripController.loadSeatMap(widget.legType);
   }
 
   void _handleContinue() {
@@ -102,12 +106,110 @@ class _LegBookingScreenState extends State<LegBookingScreen> {
       return;
     }
 
-    Navigator.of(context).push(
+    _openCheckout();
+  }
+
+  /// Abre el checkout y, si el backend respondió 409 (alguien más tomó
+  /// uno de los asientos elegidos), recarga los mapas de los tramos y
+  /// avisa para que el usuario vuelva a elegir.
+  Future<void> _openCheckout() async {
+    final result = await Navigator.of(context).push<String>(
       MaterialPageRoute(
         builder: (_) => CheckoutScreen(
           tripController: widget.tripController,
         ),
       ),
+    );
+
+    if (result != CheckoutResult.seatConflict) return;
+
+    await widget.tripController.reloadSeatMapsAfterConflict();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Alguien más tomó uno de tus asientos. El mapa se actualizó: elige de nuevo.',
+        ),
+        backgroundColor: AppColors.error,
+      ),
+    );
+  }
+
+  /// Sección del mapa de asientos según el estado de su descarga:
+  /// cargando (spinner), fallo (mensaje + reintentar) o el mapa REAL
+  /// del vuelo servido por `GET /flights/{flightId}/seats`.
+  Widget _buildSeatSection(LegBooking leg) {
+    final map = leg.seatMap;
+
+    if (map == null) {
+      final error = leg.seatMapError;
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(AppSpacing.xl),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
+          border: Border.all(color: AppColors.border),
+          boxShadow: AppShadows.card,
+        ),
+        child: error == null
+            ? const Column(
+                children: [
+                  CircularProgressIndicator(color: AppColors.primary),
+                  SizedBox(height: AppSpacing.md),
+                  Text(
+                    'Cargando mapa de asientos…',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ],
+              )
+            : Column(
+                children: [
+                  const Icon(Icons.wifi_off_rounded,
+                      color: AppColors.error, size: 26),
+                  const SizedBox(height: AppSpacing.sm),
+                  Text(
+                    error,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  CustomButton.secondary(
+                    label: 'Reintentar',
+                    icon: Icons.refresh_rounded,
+                    onPressed: () =>
+                        widget.tripController.loadSeatMap(widget.legType),
+                  ),
+                ],
+              ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SeatSelector(
+          seatMap: map,
+          selectedSeats: leg.selectedSeats,
+          requiredSeatCount: leg.requiredSeatCount,
+          onSeatTapped: widget.tripController.toggleSeat,
+        ),
+        if (leg.seatMapLoading) ...[
+          // Refresco en curso (p. ej. tras un conflicto de asientos):
+          // el mapa anterior sigue visible para no perder la selección.
+          const SizedBox(height: AppSpacing.sm),
+          const LinearProgressIndicator(
+            minHeight: 2,
+            color: AppColors.primary,
+          ),
+        ],
+      ],
     );
   }
 
@@ -192,12 +294,7 @@ class _LegBookingScreenState extends State<LegBookingScreen> {
                         onChanged: widget.tripController.changeFare,
                       ),
                       const SizedBox(height: AppSpacing.xl),
-                      SeatSelector(
-                        flightId: leg.flight.id,
-                        selectedSeats: leg.selectedSeats,
-                        requiredSeatCount: leg.requiredSeatCount,
-                        onSeatTapped: widget.tripController.toggleSeat,
-                      ),
+                      _buildSeatSection(leg),
                       const SizedBox(height: AppSpacing.xl),
                       BaggageSelector(
                         selected: leg.baggageOption,

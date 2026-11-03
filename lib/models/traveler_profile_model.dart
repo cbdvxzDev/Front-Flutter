@@ -68,18 +68,10 @@ extension TravelerArchetypeInfo on TravelerArchetype {
 /// TravelerProfileModel
 /// ---------------------
 /// Resultado del análisis de minería de datos sobre el historial de
-/// reservas del propio usuario. Combina dos fuentes intencionalmente
-/// distintas:
-///
-/// - Las métricas personales ([totalTrips], [uniqueDestinations], etc.)
-///   y el [archetype] se calculan LOCALMENTE a partir de
-///   [ReservationsStore] con [TravelerProfileModel.classify]: es rápido,
-///   no depende de red y siempre está disponible aunque el backend esté
-///   caído.
-/// - [CommunityInsights] SÍ requiere backend real: comparar a un
-///   usuario contra el promedio de TODOS los usuarios es información
-///   agregada que Python calcula sobre la base de datos completa, algo
-///   que Flutter no puede ni debe intentar replicar localmente.
+/// reservas del propio usuario. Se calcula LOCALMENTE a partir de
+/// [ReservationsStore] con [TravelerProfileModel.classify]: es rápido,
+/// no depende de red y siempre está disponible aunque el backend esté
+/// caído.
 class TravelerProfileModel {
   final TravelerArchetype archetype;
   final int totalTrips;
@@ -116,38 +108,4 @@ class TravelerProfileModel {
         cheapestFareRatio: 0,
         premiumRatio: 0,
       );
-}
-
-/// CommunityInsights
-/// -----------------
-/// Comparación del usuario contra el resto de la comunidad de Royal
-/// Airlines. Es el único dato de este módulo que viene (o vendrá) de
-/// una llamada REST real, porque calcular un promedio global de TODOS
-/// los usuarios requiere la base de datos completa, no solo el
-/// historial de una sola cuenta.
-class CommunityInsights {
-  /// Promedio de reservas por usuario en toda la aerolínea.
-  final double averageTripsPerUser;
-
-  /// Percentil del usuario actual frente a la comunidad (0.0 a 1.0).
-  /// Ej. 0.85 significa "reservas más que el 85% de los usuarios".
-  final double tripsPercentile;
-
-  final String trendingDestinationCity;
-
-  const CommunityInsights({
-    required this.averageTripsPerUser,
-    required this.tripsPercentile,
-    required this.trendingDestinationCity,
-  });
-
-  factory CommunityInsights.fromJson(Map<String, dynamic> json) {
-    return CommunityInsights(
-      averageTripsPerUser:
-          (json['averageTripsPerUser'] as num?)?.toDouble() ?? 0,
-      tripsPercentile: (json['tripsPercentile'] as num?)?.toDouble() ?? 0,
-      trendingDestinationCity:
-          json['trendingDestinationCity'] as String? ?? '—',
-    );
-  }
 }

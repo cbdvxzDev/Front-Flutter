@@ -5,7 +5,7 @@
 /// Flights (y más adelante Booking) necesitan el mismo enum — antes
 /// vivía en `home_controller.dart`, se movió aquí al volverse
 /// compartido entre dos features (DRY).
-enum TravelClass { economy, premiumEconomy, business, first }
+enum TravelClass { economy, premiumEconomy, business }
 
 /// Etiquetas legibles de [TravelClass], para no repetir un `switch`
 /// de texto en cada widget que las muestre.
@@ -18,8 +18,6 @@ extension TravelClassLabel on TravelClass {
         return 'Económica Premium';
       case TravelClass.business:
         return 'Business';
-      case TravelClass.first:
-        return 'Primera Clase';
     }
   }
 
@@ -32,8 +30,6 @@ extension TravelClassLabel on TravelClass {
         return 'Premium';
       case TravelClass.business:
         return 'Business';
-      case TravelClass.first:
-        return 'Primera';
     }
   }
 

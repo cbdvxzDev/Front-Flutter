@@ -66,8 +66,17 @@ class HomeController extends ChangeNotifier {
   final HomeRepository _repository;
 
   // --- Estado del formulario de búsqueda ---
-  TripType _tripType = TripType.roundTrip;
-  AirportModel? _origin;
+
+  /// Tipo de viaje por defecto del buscador: "Solo ida".
+  ///
+  /// Antes arrancaba en [TripType.roundTrip], lo que hacía que la
+  /// opción "Ida y vuelta" apareciera SIEMPRE preseleccionada y
+  /// encadenara un tramo de regreso (ver [TripBookingController]) aun
+  /// cuando la persona solo quisiera un tramo. "Solo ida" es el
+  /// camino más simple: quien quiera un viaje redondo lo elige
+  /// explícitamente en [TripTypeSelector].
+  TripType _tripType = TripType.oneWay;
+  AirportModel? _origin = defaultOrigin;
   AirportModel? _destination;
   DateTime? _departureDate;
   DateTime? _returnDate;
@@ -91,39 +100,75 @@ class HomeController extends ChangeNotifier {
   List<AirportModel> get popularDestinations => _popularDestinations;
   bool get isLoading => _isLoading;
 
+  static const AirportModel defaultOrigin = AirportModel(
+    code: 'CTG',
+    city: 'Cartagena',
+    country: 'Colombia',
+    airportName: 'Aeropuerto Internacional Rafael Núñez',
+  );
+
+    List<AirportModel> get originOptions => [
+        if (!_airports.any((a) => a.code == defaultOrigin.code)) defaultOrigin,
+        ..._airports,
+      ];
+
   /// Carga inicial de datos. Se llama una sola vez al crear el
-  /// controller (ver [HomeScreen]).
+  /// controller (ver [HomeScreen]) y también en cada pull-to-refresh.
   ///
-  /// Si el backend no responde (caído, sin red, timeout), el error se
-  /// traga aquí a propósito: Home no tiene pantalla de error, y lo
-  /// importante es dejar de girar el indicador de carga para que la
-  /// quede usable (con listas vacías) en vez de quedarse bloqueada en
-  /// `_isLoading = true`.
+  /// Cada recurso se pide por SEPARADO, no con un `Future.wait`
+  /// único. El backend puede exponer unos endpoints y no otros (o
+  /// cualquiera puede caerse), y con un `Future.wait` un solo error
+  /// tumba TODOS los datos de Home — incluidos los destinos — sin
+  /// dejar rastro, porque el error se tragaba en un `catch (_)` mudo.
+  ///
+  /// Ahora cada carga aísla su propio fallo: lo que sí se pudo cargar
+  /// se muestra, lo que no se conserva lo que ya había y el error
+  /// queda registrado en la consola para poder diagnosticarlo.
   Future<void> loadHomeData() async {
     _isLoading = true;
     notifyListeners();
 
+    final airports = await _loadSafely(_repository.getAirports, 'aeropuertos');
+    final promotions =
+        await _loadSafely(_repository.getPromotions, 'promociones');
+    final destinations =
+        await _loadSafely(_repository.getPopularDestinations, 'destinos');
+
+    if (airports != null) _airports = airports;
+    if (promotions != null) _promotions = promotions;
+    if (destinations != null) _popularDestinations = destinations;
+
+    // Origen/destino iniciales sugeridos, si hay suficientes aeropuertos.
+    // Solo si el usuario todavía no eligió: un refresh no debe pisar
+    // lo que la persona ya había escogido en el buscador.
+    if (_airports.length >= 2) {
+      _origin ??= _airports[0];
+      _destination ??= _airports[1];
+    }
+
+    _isLoading = false;
+    notifyListeners();
+  }
+
+
+  /// Carga un recurso sin dejar que su fallo tumbe el resto de Home.
+  ///
+  /// Devuelve `null` si la carga falló, para que el controller pueda
+  /// distinguir "no hay datos" de "el endpoint falló" y dejar intacto
+  /// el valor anterior.
+  Future<List<T>?> _loadSafely<T>(
+    Future<List<T>> Function() loader,
+    String label,
+  ) async {
     try {
-      final results = await Future.wait([
-        _repository.getAirports(),
-        _repository.getPromotions(),
-        _repository.getPopularDestinations(),
-      ]);
-
-      _airports = results[0] as List<AirportModel>;
-      _promotions = results[1] as List<PromotionModel>;
-      _popularDestinations = results[2] as List<AirportModel>;
-
-      // Origen/destino iniciales sugeridos, si hay suficientes aeropuertos.
-      if (_airports.length >= 2) {
-        _origin = _airports[0];
-        _destination = _airports[1];
-      }
-    } catch (_) {
-      // Sin backend no hay catálogo: se conserva lo que ya se tenga.
-    } finally {
-      _isLoading = false;
-      notifyListeners();
+      return await loader();
+    } catch (error) {
+      // Antes esto se tragaba el error sin más. Se registra para que un
+      // endpoint caído o con otro contrato se pueda ver desde la
+      // consola en vez de aparecer como una pantalla vacía sin
+      // explicación.
+      debugPrint('[Home] No se pudo cargar $label: $error');
+      return null;
     }
   }
 

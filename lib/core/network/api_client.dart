@@ -84,6 +84,10 @@ class ApiClient {
         'No se pudo conectar con el servidor. Intenta más tarde.',
       );
     } on http.ClientException {
+      // En Flutter Web es la ÚNICA forma de error de red que se ve:
+      // el navegador bloquea la respuesta cuando el backend no envía
+      // los cabeceros CORS, y el paquete `http` lo reporta como
+      // ClientException.
       throw const ApiException(
         'No se pudo conectar con el servidor. Intenta más tarde.',
       );
@@ -132,6 +136,38 @@ class ApiClient {
     return _decodeResponse(response, path: path, method: 'PUT');
   }
 
+  /// PATCH con cuerpo opcional y soporte de query params, que el
+  /// backend de reservas exige (`/booking/confirm?id=...` lleva el id
+  /// como query param, no en el cuerpo). Respuestas vacías (el backend
+  /// responde sin cuerpo en confirm/cancel/rate) quedan como éxito.
+  Future<Map<String, dynamic>> patch(
+    String path, {
+    Map<String, dynamic> body = const <String, dynamic>{},
+    Map<String, String>? queryParameters,
+    Map<String, String>? headers,
+  }) async {
+    final response = await _send(() async => _http.patch(
+          _uri(path, queryParameters),
+          headers: await _defaultHeaders(headers: headers),
+          body: jsonEncode(body),
+        ));
+    return _decodeResponse(response, path: path, method: 'PATCH');
+  }
+
+  /// DELETE sin cuerpo; un 204 vacío ya lo trata [_decodeResponse]
+  /// como éxito. Lo usa, p. ej., quitar un favorito
+  /// (`DELETE /favorites/{targetType}/{targetId}`).
+  Future<Map<String, dynamic>> delete(
+    String path, {
+    Map<String, String>? headers,
+  }) async {
+    final response = await _send(() async => _http.delete(
+          _uri(path),
+          headers: await _defaultHeaders(headers: headers),
+        ));
+    return _decodeResponse(response, path: path, method: 'DELETE');
+  }
+
   Map<String, dynamic> _decodeResponse(
     http.Response response, {
     required String path,
@@ -145,13 +181,44 @@ class ApiClient {
     try {
       decoded = jsonDecode(response.body);
     } on FormatException {
-      // Página HTML de error de Spring/proxy, 502/503 con body raro...
-      // se conserva el statusCode para que quien dependa de 401 (p. ej.
-      // tryRestoreSession limpiando la sesión) siga pudiendo decidir.
+      // El backend responde TEXTO PLANO en algunas rutas (p. ej.
+      // `POST /booking/create` devuelve SOLO el id de la reserva, sin
+      // envolver en JSON). Con status 2xx se acepta ese texto como
+      // dato crudo; con error se conserva el statusCode para que quien
+      // dependa de 401 (p. ej. tryRestoreSession limpiando la sesión)
+      // siga pudiendo decidir.
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return {
+          'success': true,
+          'method': method,
+          'path': path,
+          'data': response.body.trim(),
+        };
+      }
       throw ApiException(
         'La respuesta del backend no tiene formato JSON válido',
         statusCode: response.statusCode,
       );
+    }
+
+    // Algunos endpoints (p. ej. la búsqueda de vuelos) responden con un
+    // ARRAY suelto en vez de un objeto. Se envuelve en `data` para no
+    // romper el contrato de get/post/put, que siempre devuelve un mapa.
+    if (decoded is List) {
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw ApiException(
+          'Error inesperado del servidor',
+          statusCode: response.statusCode,
+        );
+      }
+      return {'success': true, 'method': method, 'path': path, 'data': decoded};
+    }
+
+    // Un STRING suelto (p. ej. el id que devuelve `POST /booking/create`
+    // cuando Spring lo serializa con Jackson: `"65f3..."`) también se
+    // envuelve en `data` por la misma razón.
+    if (decoded is String) {
+      return {'success': true, 'method': method, 'path': path, 'data': decoded};
     }
 
     if (decoded is! Map<String, dynamic>) {
@@ -165,11 +232,10 @@ class ApiClient {
       // El mensaje del backend se acepta SOLO si es string: si un día
       // Spring Boot responde con un objeto/number en `message`, esto no
       // debe explotar con un TypeError dentro del cliente.
-      final rawMessage = decoded['message'];
-      final errorMessage = rawMessage is String && rawMessage.isNotEmpty
-          ? rawMessage
-          : 'Error inesperado del servidor';
-      throw ApiException(errorMessage, statusCode: response.statusCode);
+      throw ApiException(
+        _errorMessageFrom(decoded),
+        statusCode: response.statusCode,
+      );
     }
 
     // Aunque el HTTP sea 2xx, el backend puede marcar la operación como
@@ -177,14 +243,31 @@ class ApiClient {
     // inválidas). Ese caso también debe tratarse como error.
     final success = decoded['success'];
     if (success is bool && !success) {
-      final rawMessage = decoded['message'];
-      final errorMessage = rawMessage is String && rawMessage.isNotEmpty
-          ? rawMessage
-          : 'El backend reportó la operación como fallida';
-      throw ApiException(errorMessage, statusCode: response.statusCode);
+      throw ApiException(
+        _errorMessageFrom(decoded),
+        statusCode: response.statusCode,
+      );
     }
 
     return decoded;
+  }
+
+  /// Saca el mensaje de error del cuerpo de la respuesta.
+  ///
+  /// Conviven dos formatos en el backend:
+  ///  - `{message: "..."}`: envoltura propia del servicio.
+  ///  - Problem Details RFC 7807: `{title: "...", detail: "..."}`, que
+  ///    es lo que devuelve Spring Boot por defecto (p. ej.
+  ///    "Credenciales invalidas" al fallar un login).
+  ///
+  /// Se busca en ese orden para mostrar siempre el mensaje más
+  /// específico que el backend envió.
+  String _errorMessageFrom(Map<String, dynamic> decoded) {
+    for (final key in const ['message', 'detail', 'title']) {
+      final value = decoded[key];
+      if (value is String && value.isNotEmpty) return value;
+    }
+    return 'Error inesperado del servidor';
   }
 }
 

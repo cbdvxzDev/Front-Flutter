@@ -5,15 +5,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:royal_airlines/core/network/api_client.dart';
+import 'package:royal_airlines/core/network/jwt_claims.dart';
 import 'package:royal_airlines/features/auth/controller/auth_controller.dart';
 import 'package:royal_airlines/services/auth_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Pruebas de [AuthController] contra un backend simulado con
-/// [MockClient] de `package:http/testing.dart`. La app ya no tiene
-/// modo mock interno: estos tests validan que AuthService sepa
-/// hablar con la API real (mismas URLs y JSON que
-/// `docs/api-contract.md`) sin depender de red.
+/// [MockClient] de `package:http/testing.dart`.
+///
+/// El mock reproduce el contrato REAL del backend Spring Boot:
+///  - `POST /users/login` → `{"token": "<jwt>"}` (sin envoltorio `data`
+///    y sin objeto de usuario).
+///  - `POST /users/register` → 201 con el cuerpo vacío; el token se
+///    pide con un login después.
+///  - `GET /users/me` → perfil de la cuenta; `PUT /users/me` →
+///    actualización. El backend renueva el `token` porque el JWT usa el
+///    correo como sujeto.
+///  - Los errores usan Problem Details RFC 7807 (`detail`).
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -60,90 +68,159 @@ void main() {
   const demoEmail = 'demo@royalairlines.com';
   const demoPassword = 'Demo2026!';
 
-  Map<String, dynamic> userJson({String email = demoEmail}) => {
-        'id': 'usr_001',
-        'fullName': 'Alejandro Torres',
-        'email': email,
-      };
+  /// JWT de ejemplo con la misma forma que emite el backend:
+  /// `sub` = correo, `id` = id del usuario, `exp` = vencimiento.
+  ///
+  /// La FIRMA es inventada: la app nunca la verifica (el backend es la
+  /// autoridad), solo lee el payload.
+  String fakeJwt({String email = demoEmail, bool expired = false}) {
+    String segment(Map<String, dynamic> data) => base64Url
+        .encode(utf8.encode(jsonEncode(data)))
+        .replaceAll('=', '');
 
-  http.Response successAuthResponse({String email = demoEmail}) =>
-      http.Response(
-        jsonEncode({
-          'success': true,
-          'message': 'Operation completed',
-          'data': {
-            'token': 'jwt-token-de-ejemplo',
-            'user': userJson(email: email),
-          },
-        }),
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final header = segment({'alg': 'HS256', 'typ': 'JWT'});
+    final payload = segment({
+      'sub': email,
+      'id': 'usr_001',
+      'iat': now,
+      'exp': expired ? now - 60 : now + 600,
+    });
+    return '$header.$payload.firma-de-ejemplo';
+  }
+
+  /// Respuesta de login real: `{"token": "..."}` y nada más.
+  http.Response loginResponse({String email = demoEmail}) => http.Response(
+        jsonEncode({'token': fakeJwt(email: email)}),
         200,
         headers: {'content-type': 'application/json'},
       );
 
-  /// Backend simulado con el mismo contrato real: login/registro
-  /// devuelven token + usuario, `/auth/me` devuelve el usuario, y
-  /// cualquier otra combinación responde 401 como haría Spring Boot
-  /// con credenciales inválidas.
+  /// Error real del backend: Problem Details RFC 7807.
+  http.Response problemResponse(int status, String detail) => http.Response(
+        jsonEncode({
+          'type': 'about:blank',
+          'title': 'Error',
+          'status': status,
+          'detail': detail,
+          'instance': '/api/v1/users/login',
+        }),
+        status,
+        headers: {'content-type': 'application/json'},
+      );
+
+  /// Backend simulado con el contrato real del backend Spring Boot.
   MockClient backendClient() => MockClient((request) async {
         final path = request.url.path;
-        if (request.method == 'POST' && path.endsWith('/auth/login')) {
+
+        if (request.method == 'POST' && path.endsWith('/users/login')) {
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           if (body['password'] == demoPassword) {
-            return successAuthResponse(email: body['email'] as String);
+            return loginResponse(email: body['email'] as String);
+          }
+          return problemResponse(401, 'Credenciales invalidas');
+        }
+
+        if (request.method == 'POST' && path.endsWith('/users/register')) {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          if ((body['email'] as String).startsWith('repetido')) {
+            return problemResponse(409, 'El email ya esta registrado');
+          }
+          // El backend real responde 201 con el cuerpo vacío: el token
+          // se obtiene con un login posterior.
+          return http.Response('', 201);
+        }
+
+        // Perfil de la cuenta autenticada: `GET` lo consulta y `PUT` lo
+        // actualiza. Ambas exigen el token.
+        if (path.endsWith('/users/me')) {
+          final auth = request.headers['Authorization'] ??
+              request.headers['authorization'];
+          if (auth == null || !auth.startsWith('Bearer ')) {
+            return problemResponse(401, 'Token requerido');
+          }
+
+          if (request.method == 'GET') {
+            return http.Response(
+              jsonEncode({
+                'id': 'usr_001',
+                'fullName': 'Alejandro Torres',
+                'email': demoEmail,
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+
+          if (request.method == 'PUT') {
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            if (body['email'] == 'ocupado@test.com') {
+              return problemResponse(409, 'El email ya esta registrado');
+            }
+            // El backend renueva el token: el JWT usa el correo como
+            // sujeto, así que un cambio de correo invalida el anterior.
+            return http.Response(
+              jsonEncode({
+                'id': 'usr_001',
+                'fullName': body['fullName'],
+                'email': body['email'],
+                'token': fakeJwt(email: body['email'] as String),
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+        }
+
+        // Cambio de contraseña (requiere token) y recuperación (pública).
+        if (request.method == 'POST' && path.endsWith('/auth/change-password')) {
+          final auth = request.headers['Authorization'] ??
+              request.headers['authorization'];
+          if (auth == null || !auth.startsWith('Bearer ')) {
+            return problemResponse(401, 'Token requerido');
+          }
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          if (body['currentPassword'] != demoPassword) {
+            return problemResponse(400, 'La contrasena actual no es correcta');
           }
           return http.Response(
-            jsonEncode({
-              'success': false,
-              'message': 'Correo o contraseña incorrectos',
-            }),
-            401,
+            jsonEncode({'success': true, 'message': 'Contrasena actualizada'}),
+            200,
             headers: {'content-type': 'application/json'},
           );
         }
-        if (request.method == 'POST' && path.endsWith('/auth/register')) {
-          final body = jsonDecode(request.body) as Map<String, dynamic>;
-          if ((body['email'] as String).startsWith('repetido')) {
-            return http.Response(
-              jsonEncode({
-                'success': false,
-                'message': 'Ese correo ya está registrado',
-              }),
-              409,
-              headers: {'content-type': 'application/json'},
-            );
-          }
-          return successAuthResponse(email: body['email'] as String);
-        }
-        if (request.method == 'GET' && path.endsWith('/auth/me')) {
-          final auth = request.headers['Authorization'];
-          if (auth == null || !auth.startsWith('Bearer ')) {
-            return http.Response(
-              jsonEncode({'success': false, 'message': 'Token requerido'}),
-              401,
-              headers: {'content-type': 'application/json'},
-            );
-          }
+
+        if (request.method == 'POST' && path.endsWith('/auth/forgot-password')) {
+          // Siempre 200, exista o no el correo, para no filtrar cuentas.
           return http.Response(
             jsonEncode({
               'success': true,
-              'message': 'Operation completed',
-              'data': {'user': userJson()},
+              'message': 'Si el correo existe, recibiras instrucciones',
             }),
             200,
             headers: {'content-type': 'application/json'},
           );
         }
-        return http.Response(
-          jsonEncode({'success': false, 'message': 'No encontrado'}),
-          404,
-          headers: {'content-type': 'application/json'},
-        );
+
+        if (request.method == 'POST' && path.endsWith('/auth/reset-password')) {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          if (body['code'] != '123456') {
+            return problemResponse(400, 'El codigo es invalido o ha expirado');
+          }
+          return http.Response(
+            jsonEncode({'success': true, 'message': 'Contrasena actualizada'}),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+
+        return problemResponse(404, 'No encontrado');
       });
 
   AuthController buildController() => AuthController(
         authService: AuthService(
           apiClient: ApiClient(
-            baseUrl: 'http://localhost:8080/v1',
+            baseUrl: 'http://localhost:8080/api/v1',
             client: backendClient(),
           ),
         ),
@@ -159,6 +236,15 @@ void main() {
       expect(controller.currentUser?.email, demoEmail);
     });
 
+    test('el usuario se reconstruye con los claims del JWT', () async {
+      // El backend no devuelve el usuario, solo el token: el id sale
+      // del claim `id` del JWT.
+      final controller = buildController();
+      await controller.login(email: demoEmail, password: demoPassword);
+
+      expect(controller.currentUser?.id, 'usr_001');
+    });
+
     test('login con credenciales inválidas deja status error', () async {
       final controller = buildController();
       await controller.login(
@@ -167,7 +253,8 @@ void main() {
       );
 
       expect(controller.status, AuthStatus.error);
-      expect(controller.errorMessage, 'Correo o contraseña incorrectos');
+      // El mensaje sale del `detail` del Problem Details del backend.
+      expect(controller.errorMessage, 'Credenciales invalidas');
       expect(controller.isAuthenticated, isFalse);
     });
   });
@@ -185,7 +272,8 @@ void main() {
       expect(controller.currentUser?.email, 'nuevo@test.com');
     });
 
-    test('registrar un correo ya tomado deja el error del backend', () async {
+    test('registrar un correo ya tomado deja el error del backend',
+        () async {
       final controller = buildController();
       await controller.register(
         fullName: 'Segundo',
@@ -194,7 +282,7 @@ void main() {
       );
 
       expect(controller.registerStatus, AuthStatus.error);
-      expect(controller.registerErrorMessage, 'Ese correo ya está registrado');
+      expect(controller.registerErrorMessage, 'El email ya esta registrado');
     });
   });
 
@@ -211,12 +299,13 @@ void main() {
       expect(controller.status, AuthStatus.idle);
     });
 
-    test('tryRestoreSession recupera la sesión guardada tras login', () async {
+    test('tryRestoreSession recupera la sesión guardada tras login',
+        () async {
       final controller = buildController();
       await controller.login(email: demoEmail, password: demoPassword);
 
       // Simula "reabrir la app": un controller nuevo debe recuperar
-      // la sesión guardada y validarla contra GET /auth/me.
+      // la sesión guardada y refrescar el perfil con `GET /users/me`.
       final restoredController = buildController();
       expect(restoredController.isAuthenticated, isFalse);
       await restoredController.tryRestoreSession();
@@ -252,7 +341,7 @@ void main() {
       final controller = AuthController(
         authService: AuthService(
           apiClient: ApiClient(
-            baseUrl: 'http://localhost:8080/v1',
+            baseUrl: 'http://localhost:8080/api/v1',
             // El backend no responde: simula caída total del servidor.
             client: MockClient(
               (_) async => throw http.ClientException('sin conexión'),
@@ -278,7 +367,7 @@ void main() {
       final restoredController = AuthController(
         authService: AuthService(
           apiClient: ApiClient(
-            baseUrl: 'http://localhost:8080/v1',
+            baseUrl: 'http://localhost:8080/api/v1',
             client: MockClient(
               (_) async => throw http.ClientException('sin conexión'),
             ),
@@ -289,6 +378,131 @@ void main() {
 
       expect(restoredController.isAuthenticated, isTrue);
       expect(restoredController.currentUser?.email, demoEmail);
+    });
+  });
+
+  group('AuthController - perfil', () {
+    test('updateProfile guarda el perfil y el token renovado', () async {
+      final controller = buildController();
+      await controller.login(email: demoEmail, password: demoPassword);
+
+      await controller.updateProfile(
+        fullName: '  Alejandro Torres  ',
+        email: 'nuevo@royalairlines.com',
+      );
+
+      expect(controller.profileStatus, ProfileUpdateStatus.success);
+      expect(controller.currentUser?.fullName, 'Alejandro Torres');
+      expect(controller.currentUser?.email, 'nuevo@royalairlines.com');
+
+      // El backend renueva el token al cambiar el correo (el JWT usa el
+      // correo como sujeto): debe quedar guardado para no perder la sesión.
+      final savedToken = secureStorageValues['session_access_token'];
+      expect(savedToken, isNotNull);
+      expect(
+        JwtClaims.tryParse(savedToken)?.subject,
+        'nuevo@royalairlines.com',
+      );
+    });
+
+    test('updateProfile con un correo tomado conserva el error del backend',
+        () async {
+      final controller = buildController();
+      await controller.login(email: demoEmail, password: demoPassword);
+
+      Object? error;
+      try {
+        await controller.updateProfile(
+          fullName: 'Alejandro Torres',
+          email: 'ocupado@test.com',
+        );
+      } catch (e) {
+        error = e;
+      }
+
+      expect(error, isA<AuthException>());
+      expect(controller.profileStatus, ProfileUpdateStatus.error);
+      expect(controller.profileErrorMessage, 'El email ya esta registrado');
+      // El perfil anterior no se pisa si el backend rechaza el cambio.
+      expect(controller.currentUser?.email, demoEmail);
+    });
+  });
+
+  group('AuthController - contraseña', () {
+    test('changePassword con la contraseña actual correcta deja success',
+        () async {
+      final controller = buildController();
+      await controller.login(email: demoEmail, password: demoPassword);
+
+      await controller.changePassword(
+        currentPassword: demoPassword,
+        newPassword: 'NuevaClave2026!',
+      );
+
+      expect(controller.profileStatus, ProfileUpdateStatus.success);
+      expect(controller.profileErrorMessage, isNull);
+    });
+
+    test('changePassword con la contraseña actual incorrecta conserva el error',
+        () async {
+      final controller = buildController();
+      await controller.login(email: demoEmail, password: demoPassword);
+
+      Object? error;
+      try {
+        await controller.changePassword(
+          currentPassword: 'incorrecta',
+          newPassword: 'NuevaClave2026!',
+        );
+      } catch (e) {
+        error = e;
+      }
+
+      expect(error, isA<AuthException>());
+      expect(controller.profileStatus, ProfileUpdateStatus.error);
+      expect(
+        controller.profileErrorMessage,
+        'La contrasena actual no es correcta',
+      );
+    });
+
+    test('requestPasswordReset no falla aunque el correo no exista', () async {
+      final controller = buildController();
+
+      // El backend responde 200 siempre; la UI muestra un mensaje neutro.
+      await controller.requestPasswordReset(email: 'nadie@test.com');
+    });
+
+    test('resetPassword con un código válido deja success', () async {
+      final controller = buildController();
+
+      await controller.resetPassword(
+        email: demoEmail,
+        code: '123456',
+        newPassword: 'NuevaClave2026!',
+      );
+
+      expect(controller.profileStatus, ProfileUpdateStatus.success);
+      expect(controller.profileErrorMessage, isNull);
+    });
+
+    test('resetPassword con un código inválido conserva el error', () async {
+      final controller = buildController();
+
+      Object? error;
+      try {
+        await controller.resetPassword(
+          email: demoEmail,
+          code: '000000',
+          newPassword: 'NuevaClave2026!',
+        );
+      } catch (e) {
+        error = e;
+      }
+
+      expect(error, isA<AuthException>());
+      expect(controller.profileStatus, ProfileUpdateStatus.error);
+      expect(controller.profileErrorMessage, 'El codigo es invalido o ha expirado');
     });
   });
 }

@@ -1,6 +1,9 @@
 import 'package:flutter/foundation.dart';
+import 'package:royal_airlines/core/network/api_client.dart';
 import 'package:royal_airlines/features/booking/widgets/baggage_option.dart';
+import 'package:royal_airlines/features/flights/repository/flight_repository.dart';
 import 'package:royal_airlines/models/flight_model.dart';
+import 'package:royal_airlines/models/seat_map_model.dart';
 import 'package:royal_airlines/models/seat_pricing.dart';
 
 /// TripLegType
@@ -12,10 +15,10 @@ enum TripLegType { outbound, returnLeg }
 
 /// LegBooking
 /// ----------
-/// Selección completa de UN tramo: vuelo, tarifa, asientos y equipaje
-/// elegidos. Ida y Regreso tienen cada uno su propia instancia
-/// independiente, con su propio cálculo de subtotal — nunca se
-/// mezclan entre sí.
+/// Selección completa de UN tramo: vuelo, tarifa, asientos, equipaje y
+/// el mapa real de asientos del vuelo. Ida y Regreso tienen cada uno su
+/// propia instancia independiente, con su propio cálculo de subtotal —
+/// nunca se mezclan entre sí.
 class LegBooking {
   LegBooking({
     required this.flight,
@@ -31,11 +34,31 @@ class LegBooking {
   bool priorityBoarding = false;
   final int requiredSeatCount;
 
+  /// Mapa REAL de asientos del vuelo (`GET /flights/{id}/seats`):
+  /// distribución, precios por categoría en COP y asientos tomados.
+  /// Es la fuente de verdad para pintar el mapa y calcular el cargo
+  /// por asiento; `null` mientras no cargue.
+  SeatMapModel? seatMap;
+
+  /// Estado de la carga del mapa de ESTE tramo.
+  bool seatMapLoading = false;
+  String? seatMapError;
+
   double get fareSubtotal => fare.price * requiredSeatCount;
+
+  /// Precio del asiento según la categoría del mapa del VUELO (los
+  /// importes en COP los manda el backend). Solo se cae al tarifario
+  /// local de [SeatPricing] mientras el mapa no haya cargado, para que
+  /// el total nunca se quede en cero por un retardo de red.
+  double seatPriceFor(String seatCode) {
+    final map = seatMap;
+    if (map != null) return map.priceForSeat(seatCode);
+    return SeatPricing.categoryForSeat(seatCode).price.toDouble();
+  }
 
   double get seatCharge => selectedSeats.fold<double>(
         0,
-        (sum, code) => sum + SeatPricing.categoryForSeat(code).price,
+        (sum, code) => sum + seatPriceFor(code),
       );
 
   double get travelExtrasPrice {
@@ -50,25 +73,16 @@ class LegBooking {
 
   bool get hasRequiredSeats => selectedSeats.length == requiredSeatCount;
 
-  /// Desglose de extras enviado en `POST /bookings` para que el backend
-  /// pueda calcular el `totalPrice` definitivo de este tramo.
-  Map<String, dynamic> get bookingExtras => {
-        'selectedSeats': selectedSeats
-            .map((code) => {
-                  'seatCode': code,
-                  'category': SeatPricing.categoryForSeat(code).name,
-                  'price': SeatPricing.categoryForSeat(code).price,
-                })
-            .toList(),
-        'baggage': {
-          'option': baggageOption.name,
-          'price': baggageOption.price,
-        },
-        'services': [
-          if (travelInsurance) {'name': 'travelInsurance', 'price': 25000},
-          if (priorityBoarding) {'name': 'priorityBoarding', 'price': 18000},
-        ],
-      };
+  /// Etiquetas de `extras` enviadas en `POST /booking/create`, que
+  /// espera una LISTA de strings (≤20, cada uno ≤40 caracteres). Los
+  /// extras de ASIENTO (SEAT_PREFERENTE, SEAT_EXTRA_LEGROOM,
+  /// SEAT_WINDOW, ...) los deriva el backend a partir de los códigos,
+  /// así que aquí solo viajan los contratados por el usuario.
+  List<String> get bookingExtras => [
+        if (baggageOption.extraTag.isNotEmpty) baggageOption.extraTag,
+        if (travelInsurance) 'TRAVEL_INSURANCE',
+        if (priorityBoarding) 'PRIORITY_BOARDING',
+      ];
 }
 
 /// TripBookingController
@@ -81,14 +95,20 @@ class LegBooking {
 /// [LegBookingScreen] (regreso) -> [CheckoutScreen]. No se registra
 /// vía Provider porque su ciclo de vida atraviesa varias rutas del
 /// Navigator que no comparten el mismo subárbol de widgets.
+///
+/// También administra el mapa de asientos de cada tramo vía
+/// [FlightRepository.fetchSeatMap], incluida la recuperación tras un
+/// 409 de "asiento ya tomado" ([reloadSeatMapsAfterConflict]).
 class TripBookingController extends ChangeNotifier {
   TripBookingController({
     required this.isRoundTrip,
     required this.requiredSeatCount,
-  });
+    FlightRepository? repository,
+  }) : _repository = repository ?? FlightRepository();
 
   final bool isRoundTrip;
   final int requiredSeatCount;
+  final FlightRepository _repository;
 
   LegBooking? outbound;
   LegBooking? returnLeg;
@@ -96,6 +116,9 @@ class TripBookingController extends ChangeNotifier {
 
   LegBooking? get currentLegBooking =>
       currentLeg == TripLegType.outbound ? outbound : returnLeg;
+
+  LegBooking? legFor(TripLegType legType) =>
+      legType == TripLegType.outbound ? outbound : returnLeg;
 
   void setOutboundSelection(FlightModel flight, FareModel fare) {
     outbound = LegBooking(
@@ -127,11 +150,52 @@ class TripBookingController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Carga (o recarga) el mapa de asientos real de un tramo desde
+  /// `GET /flights/{flightId}/seats`.
+  ///
+  /// Al refrescar, los asientos de la selección que ya no están libres
+  /// (alguien más los tomó entre tanto) se descartan: el mapa es la
+  /// fuente de verdad, no la selección local.
+  Future<void> loadSeatMap(TripLegType legType) async {
+    final leg = legFor(legType);
+    if (leg == null || leg.seatMapLoading) return;
+
+    leg.seatMapLoading = true;
+    leg.seatMapError = null;
+    notifyListeners();
+
+    try {
+      final map = await _repository.fetchSeatMap(leg.flight.id);
+      leg.seatMap = map;
+      leg.selectedSeats.removeWhere(map.isTaken);
+      leg.seatMapLoading = false;
+    } on ApiException catch (e) {
+      leg.seatMapLoading = false;
+      leg.seatMapError = e.message;
+    } catch (_) {
+      leg.seatMapLoading = false;
+      leg.seatMapError = 'No se pudo cargar el mapa de asientos.';
+    }
+    notifyListeners();
+  }
+
+  /// Tras un 409 de "asiento ya tomado" en el checkout: recarga los
+  /// mapas de TODOS los tramos (en un viaje redondo puede haber
+  /// cambiado cualquiera de los dos) y depura la selección con los
+  /// asientos que siguen libres.
+  Future<void> reloadSeatMapsAfterConflict() async {
+    await loadSeatMap(TripLegType.outbound);
+    if (isRoundTrip) await loadSeatMap(TripLegType.returnLeg);
+  }
+
   void toggleSeat(String seatCode) {
     final leg = currentLegBooking;
     if (leg == null) return;
     if (leg.selectedSeats.contains(seatCode)) {
       leg.selectedSeats.remove(seatCode);
+    } else if (leg.seatMap?.isTaken(seatCode) == true) {
+      // El mapa ya marcaba el asiento como tomado: no se puede elegir.
+      return;
     } else if (leg.selectedSeats.length < requiredSeatCount) {
       leg.selectedSeats.add(seatCode);
     } else {

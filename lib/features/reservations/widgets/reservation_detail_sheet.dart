@@ -3,7 +3,6 @@ import 'package:royal_airlines/core/theme/app_colors.dart';
 import 'package:royal_airlines/core/theme/app_spacing.dart';
 import 'package:royal_airlines/core/theme/app_theme.dart';
 import 'package:royal_airlines/core/utils/currency_formatter.dart';
-import 'package:royal_airlines/features/reservations/widgets/boarding_pass_card.dart';
 import 'package:royal_airlines/models/reservation_model.dart';
 import 'package:royal_airlines/services/reservation_service.dart';
 import 'package:royal_airlines/shared/widgets/custom_button.dart';
@@ -53,26 +52,6 @@ class _ReservationDetailSheetState extends State<ReservationDetailSheet> {
   String _formatTime(DateTime time) =>
       '${time.hour.toString().padLeft(2, '0')}:'
       '${time.minute.toString().padLeft(2, '0')}';
-
-  Future<void> _showBoardingPass(BuildContext context) {
-    return showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.screenPadding,
-            AppSpacing.sm,
-            AppSpacing.screenPadding,
-            AppSpacing.xxl,
-          ),
-          child: BoardingPassCard(reservation: _reservation),
-        ),
-      ),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -386,24 +365,10 @@ class _ReservationDetailSheetState extends State<ReservationDetailSheet> {
                 ),
               ),
               const SizedBox(height: AppSpacing.xl),
-              Row(
-                children: [
-                  Expanded(
-                    child: CustomButton.secondary(
-                      label: 'Cerrar',
-                      icon: Icons.close_rounded,
-                      onPressed: () => Navigator.of(context).pop(),
-                    ),
-                  ),
-                  const SizedBox(width: AppSpacing.md),
-                  Expanded(
-                    child: CustomButton(
-                      label: 'Ver boarding',
-                      icon: Icons.qr_code_2_rounded,
-                      onPressed: () => _showBoardingPass(context),
-                    ),
-                  ),
-                ],
+              CustomButton.secondary(
+                label: 'Cerrar',
+                icon: Icons.close_rounded,
+                onPressed: () => Navigator.of(context).pop(),
               ),
             ],
           ),

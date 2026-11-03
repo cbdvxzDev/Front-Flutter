@@ -41,14 +41,12 @@ void main() {
           travelClass: TravelClass.economy,
           tierName: 'Basic',
           price: 185000,
-          seatsAvailable: 9,
           benefits: ['Bolso o mochila'],
         ),
         FareModel(
           travelClass: TravelClass.economy,
           tierName: 'Light',
           price: 229000,
-          seatsAvailable: 7,
           benefits: ['Bolso o mochila', 'Maleta 12kg'],
         ),
       ],
@@ -90,24 +88,45 @@ void main() {
   });
 
   group('FareModel', () {
-    test('isAlmostSoldOut es true con 3 o menos asientos', () {
+    test('fromJson mapea tierRank y equipaje incluido de FaresDTO', () {
       const fare = FareModel(
         travelClass: TravelClass.economy,
         tierName: 'Basic',
         price: 100000,
-        seatsAvailable: 3,
+        tierRank: 1,
+        checkedBagKg: 23,
+        carryOnKg: 10,
         benefits: [],
       );
-      expect(fare.isAlmostSoldOut, isTrue);
+      expect(fare.tierRank, 1);
+      expect(fare.checkedBagKg, 23);
+      expect(fare.carryOnKg, 10);
 
-      const fareWithSeats = FareModel(
-        travelClass: TravelClass.economy,
-        tierName: 'Basic',
-        price: 100000,
-        seatsAvailable: 4,
-        benefits: [],
-      );
-      expect(fareWithSeats.isAlmostSoldOut, isFalse);
+      final parsed = FareModel.fromJson(const {
+        'travelClass': 'economy',
+        'tierName': 'Basic',
+        'feeID': 'fee-1',
+        'price': 100000,
+        'tierRank': 2,
+        'checkedBagKg': 15,
+        'carryOnKg': 10,
+        'benefits': [],
+      });
+      expect(parsed.tierRank, 2);
+      expect(parsed.checkedBagKg, 15);
+      expect(parsed.carryOnKg, 10);
+    });
+
+    test('fromJson tolera FaresDTO sin los campos de equipaje', () {
+      final parsed = FareModel.fromJson(const {
+        'travelClass': 'economy',
+        'tierName': 'Basic',
+        'price': 100000,
+        'benefits': [],
+      });
+      expect(parsed.tierRank, 0);
+      expect(parsed.checkedBagKg, 0);
+      expect(parsed.carryOnKg, 0);
     });
   });
 

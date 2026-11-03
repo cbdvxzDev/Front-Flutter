@@ -51,33 +51,53 @@ class PriceForecast {
 /// devoluciones, acumulación de puntos, etc.) para mostrarse en el
 /// bottom sheet de selección, estilo aerolínea real.
 ///
-/// [seatsAvailable] siempre es mayor a 0 en este mock: nunca se
-/// muestran tarifas agotadas, ya que no aporta valor de UX mostrar
-/// una opción que el usuario no puede elegir.
+/// El backend NO expone cupos por tarifa (el cupo real se controla
+/// por asiento en `GET /booking/seats/{flightId}`), así que aquí solo
+/// viajan los datos de presentación que sí vienen en `FaresDTO`:
+/// [tierRank], [checkedBagKg] y [carryOnKg].
 class FareModel {
   final TravelClass travelClass;
   final String tierName; // "Basic", "Light", "Full", "Premium Economy"
+
+  /// Identificador de la tarifa en el backend (`feeID` de `FaresDTO`).
+  /// Es OBLIGATORIO al crear la reserva: `POST /booking/create` pide el
+  /// `feeID`, no el nombre comercial de la tarifa.
+  final String feeID;
+
   final double price;
-  final int seatsAvailable;
+
+  /// Orden de la tarifa dentro de su clase (`tierRank` de `FaresDTO`).
+  final int tierRank;
+
+  /// Equipaje de bodega incluido, en kg (`checkedBagKg` de `FaresDTO`).
+  final int checkedBagKg;
+
+  /// Equipaje de mano incluido, en kg (`carryOnKg` de `FaresDTO`).
+  final int carryOnKg;
+
   final List<String> benefits;
 
   const FareModel({
     required this.travelClass,
     required this.tierName,
+    this.feeID = '',
     required this.price,
-    required this.seatsAvailable,
+    this.tierRank = 0,
+    this.checkedBagKg = 0,
+    this.carryOnKg = 0,
     required this.benefits,
   });
-
-  bool get isAlmostSoldOut => seatsAvailable <= 3;
 
   factory FareModel.fromJson(Map<String, dynamic> json) {
     return FareModel(
       travelClass:
           travelClassFromStorageKey(json['travelClass'] as String? ?? ''),
       tierName: json['tierName'] as String? ?? '',
-      price: (json['price'] as num?)?.toDouble() ?? 0,
-      seatsAvailable: json['seatsAvailable'] as int? ?? 0,
+      feeID: json['feeID'] as String? ?? '',
+      price: _priceFrom(json['price']),
+      tierRank: json['tierRank'] as int? ?? 0,
+      checkedBagKg: json['checkedBagKg'] as int? ?? 0,
+      carryOnKg: json['carryOnKg'] as int? ?? 0,
       benefits: (json['benefits'] as List? ?? const []).cast<String>(),
     );
   }
@@ -86,8 +106,11 @@ class FareModel {
     return {
       'travelClass': travelClass.storageKey,
       'tierName': tierName,
+      'feeID': feeID,
       'price': price,
-      'seatsAvailable': seatsAvailable,
+      'tierRank': tierRank,
+      'checkedBagKg': checkedBagKg,
+      'carryOnKg': carryOnKg,
       'benefits': benefits,
     };
   }
@@ -186,21 +209,34 @@ class FlightModel {
     );
   }
 
+  /// Deserializa desde JSON.
+  ///
+  /// Tolera los dos juegos de nombres que conviven:
+  ///  - Contrato propio de la app: `id`, `origin`, `destination`,
+  ///    `departureTime`, `arrivalTime`, `stops`, `fares`.
+  ///  - Backend real (`FlightDTO`): `flightID`, `departureLocation`,
+  ///    `arrivalLocation`, `departureDate`, `arrivalDate`, `scales`,
+  ///    `availableFares`.
   factory FlightModel.fromJson(Map<String, dynamic> json) {
-    final fares = json['fares'];
+    final fares = json['fares'] ?? json['availableFares'];
+    final origin = json['origin'] ?? json['departureLocation'];
+    final destination = json['destination'] ?? json['arrivalLocation'];
+    final departure = json['departureTime'] ?? json['departureDate'];
+    final arrival = json['arrivalTime'] ?? json['arrivalDate'];
+
     return FlightModel(
-      id: json['id'] as String,
-      airline: json['airline'] as String? ?? '',
-      flightNumber: json['flightNumber'] as String? ?? '',
-      aircraft: json['aircraft'] as String? ?? '',
-      origin: AirportModel.fromJson(json['origin'] as Map<String, dynamic>),
-      destination:
-          AirportModel.fromJson(json['destination'] as Map<String, dynamic>),
-      departureTime: DateTime.parse(json['departureTime'] as String),
-      arrivalTime: DateTime.parse(json['arrivalTime'] as String),
-      stops: json['stops'] as int? ?? 0,
+      id: _readString(json['id']) ?? _readString(json['flightID']) ?? '',
+      airline: _readString(json['airline']) ?? '',
+      flightNumber: _readString(json['flightNumber']) ?? '',
+      aircraft: _readString(json['aircraft']) ?? '',
+      origin: _airportFrom(origin),
+      destination: _airportFrom(destination),
+      departureTime: _dateFrom(departure),
+      arrivalTime: _dateFrom(arrival),
+      stops: (json['stops'] ?? json['scales']) as int? ?? 0,
       fares: (fares as List? ?? const [])
-          .map((f) => FareModel.fromJson(f as Map<String, dynamic>))
+          .whereType<Map<String, dynamic>>()
+          .map(FareModel.fromJson)
           .toList(),
     );
   }
@@ -219,4 +255,54 @@ class FlightModel {
       'fares': fares.map((f) => f.toJson()).toList(),
     };
   }
+}
+
+/// Lee un valor del JSON como texto, tolerando que no sea un String.
+String? _readString(Object? value) {
+  if (value is String) return value;
+  if (value == null) return null;
+  return value.toString();
+}
+
+/// Lee el precio de una tarifa.
+///
+/// El backend real devuelve un objeto `Money` (Joda Money) con
+/// `amountMajor` ya convertido a pesos colombianos; el contrato anterior
+/// mandaba un número plano.
+double _priceFrom(Object? value) {
+  if (value is num) return value.toDouble();
+  if (value is Map<String, dynamic>) {
+    final major = value['amountMajor'];
+    if (major is num) return major.toDouble();
+    final amount = value['amount'];
+    if (amount is num) return amount.toDouble();
+  }
+  return 0;
+}
+
+/// Lee un aeropuerto del JSON, tolerando que falte o venga con otro
+/// nombre de campo.
+AirportModel _airportFrom(Object? value) {
+  if (value is Map<String, dynamic>) {
+    return AirportModel.fromJson(value);
+  }
+  return const AirportModel(
+    code: '',
+    city: '',
+    country: '',
+    airportName: '',
+  );
+}
+
+/// Lee una fecha del JSON.
+///
+/// Si viene mal formada se usa el momento actual en vez de reventar:
+/// perder la lista COMPLETA de vuelos por un dato raro en uno solo es
+/// peor que mostrar ese vuelo con una fecha aproximada.
+DateTime _dateFrom(Object? value) {
+  if (value is String) {
+    final parsed = DateTime.tryParse(value);
+    if (parsed != null) return parsed;
+  }
+  return DateTime.now();
 }

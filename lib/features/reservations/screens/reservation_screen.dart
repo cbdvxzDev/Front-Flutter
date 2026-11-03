@@ -162,7 +162,7 @@ class _ReservationsHero extends StatelessWidget {
           ),
           const SizedBox(height: AppSpacing.lg),
           Text(
-            'Accede rápido a tus boarding passes, revisa horarios y mantén tus vuelos confirmados en un solo lugar.',
+            'Revisa tus reservas confirmadas, consulta horarios y mantén todos tus vuelos en un solo lugar.',
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                   color: AppColors.textOnPrimary.withValues(alpha: 0.76),
                   height: 1.45,
@@ -570,7 +570,7 @@ class _EmptyReservations extends StatelessWidget {
               ),
               const SizedBox(height: AppSpacing.sm),
               Text(
-                'Cuando confirmes un vuelo, aquí verás tus tickets, horarios y accesos rápidos al boarding pass.',
+                'Cuando confirmes un vuelo, aquí verás tus reservas, horarios y detalles del viaje.',
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                       height: 1.5,
@@ -583,8 +583,8 @@ class _EmptyReservations extends StatelessWidget {
                 runSpacing: AppSpacing.sm,
                 children: [
                   _EmptyStateBadge(
-                    icon: Icons.qr_code_2_rounded,
-                    label: 'Boarding pass digital',
+                    icon: Icons.airplane_ticket_rounded,
+                    label: 'Tus reservas confirmadas',
                   ),
                   _EmptyStateBadge(
                     icon: Icons.notifications_active_outlined,

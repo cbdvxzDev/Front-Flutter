@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:royal_airlines/core/network/api_client.dart';
+import 'package:royal_airlines/core/network/jwt_claims.dart';
 import 'package:royal_airlines/core/theme/app_colors.dart';
 import 'package:royal_airlines/core/theme/app_spacing.dart';
 import 'package:royal_airlines/core/utils/currency_formatter.dart';
+import 'package:royal_airlines/features/auth/controller/auth_controller.dart';
 import 'package:royal_airlines/features/booking/controller/trip_booking_controller.dart';
 import 'package:royal_airlines/features/booking/repository/booking_repository.dart';
 import 'package:royal_airlines/features/booking/widgets/booking_summary.dart';
@@ -15,6 +17,7 @@ import 'package:royal_airlines/models/passenger_model.dart';
 import 'package:royal_airlines/models/payment_model.dart';
 import 'package:royal_airlines/models/reservation_model.dart';
 import 'package:royal_airlines/navigation/main_navigation.dart';
+import 'package:royal_airlines/services/session_storage.dart';
 import 'package:royal_airlines/shared/widgets/custom_button.dart';
 import 'package:royal_airlines/shared/widgets/section_title.dart';
 
@@ -35,11 +38,23 @@ class CheckoutScreen extends StatefulWidget {
   State<CheckoutScreen> createState() => _CheckoutScreenState();
 }
 
+/// Resultado que [CheckoutScreen] devuelve (viaja en el `pop`) a la
+/// pantalla que lo abrió.
+class CheckoutResult {
+  CheckoutResult._();
+
+  /// El backend rechazó la creación con 409: alguien más tomó uno de
+  /// los asientos elegidos. Quien lo abrió debe recargar el mapa de
+  /// asientos y pedirle que elija de nuevo.
+  static const String seatConflict = 'seatConflict';
+}
+
 class _CheckoutScreenState extends State<CheckoutScreen> {
   final _formKey = GlobalKey<FormState>();
   late List<PassengerFormControllers> _passengerControllers;
   final _paymentControllers = PaymentFormControllers();
   final _repository = BookingRepository();
+  final _sessionStorage = SessionStorage();
 
   bool _isLoading = false;
   String? _errorMessage;
@@ -99,6 +114,21 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       expiry: _paymentControllers.expiryController.text.trim(),
     );
 
+    // Guard de sesión ANTES de tocar la red: reservar exige un JWT
+    // vigente (`POST /booking/create` responde 401 sin uno válido). El
+    // JWT del backend vence mucho antes (15 min – 1 h típicamente) que
+    // la sesión local de 7 días, y la app solo revisa el claim `exp`
+    // al ARRANCAR (ver AuthController.tryRestoreSession): quien deja la
+    // app abierta podría llegar hasta aquí "logueado" con un token ya
+    // vencido. Si `exp` ya pasó (o no hay token), ni siquiera se envía
+    // la petición.
+    final token = await _sessionStorage.loadToken();
+    final tokenExpired = JwtClaims.tryParse(token)?.isExpired ?? true;
+    if (tokenExpired) {
+      await _handleSessionExpired();
+      return;
+    }
+
     setState(() {
       _isLoading = true;
       _errorMessage = null;
@@ -114,6 +144,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           passengers: passengers,
           payment: payment,
           totalPrice: outbound.totalPrice,
+          isRoundTrip: widget.tripController.isRoundTrip,
+          stayDays: _stayDays,
           extras: outbound.bookingExtras,
         ),
       ];
@@ -127,6 +159,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           passengers: passengers,
           payment: payment,
           totalPrice: returnLeg.totalPrice,
+          isRoundTrip: true,
+          stayDays: _stayDays,
           extras: returnLeg.bookingExtras,
         ));
       }
@@ -136,13 +170,33 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         _isLoading = false;
         _completedReservations = reservations;
       });
-    } on PaymentException catch (e) {
+    } on ApiException catch (e) {
       if (!mounted) return;
+      if (e.statusCode == 401) {
+        // El backend rechazó el token: venció o fue invalidado (p. ej.
+        // el backend se reinició con otra llave JWT). Se cierra la
+        // sesión local y se vuelve al Login con un mensaje claro, en
+        // vez de mostrar el mensaje crudo del backend.
+        await _handleSessionExpired();
+        return;
+      }
+      if (e.statusCode == 409) {
+        // El backend rechazó la reserva porque alguien más tomó uno de
+        // los asientos elegidos (o la reserva quedó expirada). Se
+        // devuelve al tramo con CheckoutResult.seatConflict para que
+        // recargue el mapa y el usuario vuelva a elegir.
+        setState(() => _isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.message), backgroundColor: AppColors.error),
+        );
+        Navigator.of(context).pop(CheckoutResult.seatConflict);
+        return;
+      }
       setState(() {
         _isLoading = false;
         _errorMessage = e.message;
       });
-    } on ApiException catch (e) {
+    } on PaymentException catch (e) {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
@@ -155,6 +209,43 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         _errorMessage = 'No se pudo procesar el pago. Intenta de nuevo.';
       });
     }
+  }
+
+  /// Sesión inválida o vencida detectada al reservar: avisa con un
+  /// mensaje claro, cierra la sesión local y vuelve al Login.
+  ///
+  /// [AuthController.logout] borra storage y estado; [_AuthGate] ya
+  /// reacciona mostrando LoginScreen cuando `isAuthenticated` pasa a
+  /// false, y `popUntil` limpia la pila de pantallas del viaje
+  /// (LegBooking/Checkout) apiladas encima de la raíz.
+  Future<void> _handleSessionExpired() async {
+    if (!mounted) return;
+    setState(() => _isLoading = false);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Tu sesión expiró. Inicia sesión de nuevo para completar la reserva.',
+          ),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    await context.read<AuthController>().logout();
+    if (!mounted) return;
+    Navigator.of(context).popUntil((route) => route.isFirst);
+  }
+
+  /// Días de estancia entre ida y regreso, solo para viajes redondos:
+  /// el backend lo pide junto a `tripType: ROUND_TRIP` (0..365).
+  int? get _stayDays {
+    final outbound = widget.tripController.outbound;
+    final returnLeg = widget.tripController.returnLeg;
+    if (outbound == null || returnLeg == null) return null;
+    final days = returnLeg.flight.departureTime
+        .difference(outbound.flight.departureTime)
+        .inDays;
+    return days.clamp(0, 365);
   }
 
   @override

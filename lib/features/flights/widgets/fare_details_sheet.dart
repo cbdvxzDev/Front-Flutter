@@ -2,15 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:royal_airlines/core/theme/app_colors.dart';
 import 'package:royal_airlines/core/theme/app_spacing.dart';
 import 'package:royal_airlines/core/utils/currency_formatter.dart';
+import 'package:royal_airlines/features/flights/widgets/price_history_card.dart';
 import 'package:royal_airlines/models/flight_model.dart';
 import 'package:royal_airlines/shared/widgets/custom_button.dart';
 
 /// FareDetailsSheet
 /// ----------------
-/// Bottom sheet con las tarifas disponibles de un vuelo. Cada tarjeta
-/// de tarifa tiene padding de 16px (antes 18) y beneficios en 11.5px
-/// — más denso en información sin perder legibilidad, ya que el sheet
-/// puede llegar a mostrar hasta 10 beneficios por tarifa.
+/// Bottom sheet con las tarifas disponibles de un vuelo. La PRIMERA
+/// fila es el histórico de precios de la ruta (`PriceHistoryCard`,
+/// en USD) para que se vea la tendencia antes de elegir tarifa. Cada
+/// tarjeta de tarifa tiene padding de 16px (antes 18) y beneficios en
+/// 11.5px — más denso en información sin perder legibilidad, ya que
+/// el sheet puede llegar a mostrar hasta 10 beneficios por tarifa.
 class FareDetailsSheet extends StatelessWidget {
   final FlightModel flight;
 
@@ -83,11 +86,22 @@ class FareDetailsSheet extends StatelessWidget {
                   AppSpacing.xxl,
                   AppSpacing.xxl,
                 ),
-                itemCount: flight.fares.length,
+                itemCount: flight.fares.length + 1,
                 separatorBuilder: (_, __) =>
                     const SizedBox(height: AppSpacing.md),
                 itemBuilder: (context, index) {
-                  final fare = flight.fares[index];
+                  // Índice 0: histórico de precios de la ruta del vuelo
+                  // (GET /prices/history, en USD), encima de las
+                  // tarifas para que el usuario vea la tendencia antes
+                  // de elegir.
+                  if (index == 0) {
+                    return PriceHistoryCard(
+                      originCode: flight.origin.code,
+                      destinationCode: flight.destination.code,
+                      departureDate: flight.departureTime,
+                    );
+                  }
+                  final fare = flight.fares[index - 1];
                   return _FareTierCard(
                     fare: fare,
                     onSelect: () => Navigator.of(context).pop(fare),

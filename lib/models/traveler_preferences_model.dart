@@ -56,6 +56,31 @@ enum TravelStyle {
   }
 }
 
+/// TravelCompany
+/// -------------
+/// Con quién suele viajar el usuario (señal declarada de la Etapa B).
+/// Los valores coinciden EXACTAMENTE con el vocabulario que acepta el
+/// backend (`solo` | `pareja` | `familia` | `amigos`): el `name` del
+/// enum es la clave que viaja en el JSON.
+enum TravelCompany {
+  solo('Solo'),
+  pareja('En pareja'),
+  familia('En familia'),
+  amigos('Con amigos');
+
+  const TravelCompany(this.label);
+
+  /// Texto en español para mostrar en la UI.
+  final String label;
+
+  static TravelCompany? tryParse(String? value) {
+    for (final company in values) {
+      if (company.name == value) return company;
+    }
+    return null;
+  }
+}
+
 /// TravelerPreferencesModel
 /// ------------------------
 /// Preferencias de viaje DECLARADAS por el usuario (inputs que él
@@ -99,6 +124,46 @@ class TravelerPreferencesModel {
   /// existente [TravelClass] (no se duplica).
   final TravelClass? preferredClass;
 
+  // ------------------------------------------------------------------
+  // Campos ampliados (Etapa B): las señales más valiosas para el
+  // recomendador. Todos OPCIONALES: el backend solo exige `interests`
+  // y `budgetMax`, y un usuario que nunca los tocó debe poder seguir
+  // guardando lo básico sin arrastrar huecos obligatorios.
+  // ------------------------------------------------------------------
+
+  /// Con quién viaja normalmente. `null` = no declarado.
+  final TravelCompany? travelCompany;
+
+  /// Duración mínima del viaje en días (1-90). `null` = no declarado.
+  final int? tripDaysMin;
+
+  /// Duración máxima del viaje en días (1-90). `null` = no declarado.
+  final int? tripDaysMax;
+
+  /// Cuántos días de flexibilidad acepta para mover las fechas
+  /// (0-30). `null` = no declarado.
+  final int? flexibilityDays;
+
+  /// Aeropuerto de origen habitual, código IATA de 3 letras (`BOG`).
+  /// `null` = no declarado.
+  final String? homeAirportCode;
+
+  /// `true` si quiere ver solo vuelos directos, `false` si acepta
+  /// escalas y `null` si nunca tocó el switch.
+  final bool? directFlightsOnly;
+
+  /// `Location.locationID` de destinos que NO quiere ver en las
+  /// recomendaciones (hasta 100). Vacío = sin exclusiones.
+  final List<String> excludedLocationIds;
+
+  /// Límites del contrato del backend (`PUT /users/me/preferences`).
+  /// Están aquí para que la UI y la validación usen SIEMPRE los
+  /// mismos números que el servidor.
+  static const int tripDaysMinLimit = 1;
+  static const int tripDaysMaxLimit = 90;
+  static const int flexibilityDaysLimit = 30;
+  static const int excludedLocationsLimit = 100;
+
   const TravelerPreferencesModel({
     this.interests = const [],
     this.budgetMin = 0,
@@ -106,6 +171,13 @@ class TravelerPreferencesModel {
     this.preferredMonths = const [],
     this.style,
     this.preferredClass,
+    this.travelCompany,
+    this.tripDaysMin,
+    this.tripDaysMax,
+    this.flexibilityDays,
+    this.homeAirportCode,
+    this.directFlightsOnly,
+    this.excludedLocationIds = const [],
   });
 
   factory TravelerPreferencesModel.empty() => const TravelerPreferencesModel();
@@ -116,7 +188,48 @@ class TravelerPreferencesModel {
       budgetMax > 0 ||
       preferredMonths.isNotEmpty ||
       style != null ||
-      preferredClass != null;
+      preferredClass != null ||
+      travelCompany != null ||
+      tripDaysMin != null ||
+      tripDaysMax != null ||
+      flexibilityDays != null ||
+      homeAirportCode != null ||
+      directFlightsOnly != null ||
+      excludedLocationIds.isNotEmpty;
+
+  /// Igualdad PROFUNDA entre dos preferencias: `true` si todas las
+  /// propiedades del perfil son equivalentes. Es la señal que usa
+  /// [TravelerPreferencesController.save] para NO disparar el
+  /// `PUT /users/me/preferences` cuando el usuario guarda sin tocar
+  /// nada: ese PUT invalida y recalcula las recomendaciones en el
+  /// backend, así que un guardado sin cambios no debe provocar refresh.
+  ///
+  /// Los campos de lista (intereses, meses y destinos excluidos) se
+  /// comparan como CONJUNTOS: el orden en que el usuario los marcó no
+  /// es un cambio de perfil.
+  bool sameAs(TravelerPreferencesModel other) {
+    if (identical(this, other)) return true;
+    return budgetMin == other.budgetMin &&
+        budgetMax == other.budgetMax &&
+        style == other.style &&
+        preferredClass == other.preferredClass &&
+        travelCompany == other.travelCompany &&
+        tripDaysMin == other.tripDaysMin &&
+        tripDaysMax == other.tripDaysMax &&
+        flexibilityDays == other.flexibilityDays &&
+        homeAirportCode == other.homeAirportCode &&
+        directFlightsOnly == other.directFlightsOnly &&
+        _sameSet(interests, other.interests) &&
+        _sameSet(preferredMonths, other.preferredMonths) &&
+        _sameSet(excludedLocationIds, other.excludedLocationIds);
+  }
+
+  /// Dos listas como conjuntos equivalentes (ignora orden y repetidos).
+  static bool _sameSet<T>(List<T> a, List<T> b) {
+    final setA = a.toSet();
+    final setB = b.toSet();
+    return setA.length == setB.length && setA.containsAll(setB);
+  }
 
   /// Porcentaje de completitud (0-100) medido SOLO sobre los tres
   /// campos que alimentan las recomendaciones:
@@ -159,6 +272,33 @@ class TravelerPreferencesModel {
         return 'Los meses deben estar entre 1 y 12.';
       }
     }
+    if (tripDaysMin != null &&
+        (tripDaysMin! < tripDaysMinLimit || tripDaysMin! > tripDaysMaxLimit)) {
+      return 'La duración mínima debe estar entre $tripDaysMinLimit y '
+          '$tripDaysMaxLimit días.';
+    }
+    if (tripDaysMax != null &&
+        (tripDaysMax! < tripDaysMinLimit || tripDaysMax! > tripDaysMaxLimit)) {
+      return 'La duración máxima debe estar entre $tripDaysMinLimit y '
+          '$tripDaysMaxLimit días.';
+    }
+    if (tripDaysMin != null &&
+        tripDaysMax != null &&
+        tripDaysMin! > tripDaysMax!) {
+      return 'La duración mínima no puede ser mayor que la máxima.';
+    }
+    if (flexibilityDays != null &&
+        (flexibilityDays! < 0 ||
+            flexibilityDays! > flexibilityDaysLimit)) {
+      return 'La flexibilidad debe estar entre 0 y $flexibilityDaysLimit días.';
+    }
+    if (homeAirportCode != null &&
+        !RegExp(r'^[A-Za-z]{3}$').hasMatch(homeAirportCode!)) {
+      return 'El aeropuerto base debe ser un código IATA de 3 letras.';
+    }
+    if (excludedLocationIds.length > excludedLocationsLimit) {
+      return 'Puedes excluir hasta $excludedLocationsLimit destinos.';
+    }
     return null;
   }
 
@@ -185,8 +325,18 @@ class TravelerPreferencesModel {
     List<int>? preferredMonths,
     TravelStyle? style,
     TravelClass? preferredClass,
+    TravelCompany? travelCompany,
+    int? tripDaysMin,
+    int? tripDaysMax,
+    int? flexibilityDays,
+    String? homeAirportCode,
+    bool? directFlightsOnly,
+    List<String>? excludedLocationIds,
     bool clearStyle = false,
     bool clearPreferredClass = false,
+    bool clearTravelCompany = false,
+    bool clearHomeAirportCode = false,
+    bool clearDirectFlightsOnly = false,
   }) {
     return TravelerPreferencesModel(
       interests: interests ?? this.interests,
@@ -196,6 +346,17 @@ class TravelerPreferencesModel {
       style: clearStyle ? null : (style ?? this.style),
       preferredClass:
           clearPreferredClass ? null : (preferredClass ?? this.preferredClass),
+      travelCompany:
+          clearTravelCompany ? null : (travelCompany ?? this.travelCompany),
+      tripDaysMin: tripDaysMin ?? this.tripDaysMin,
+      tripDaysMax: tripDaysMax ?? this.tripDaysMax,
+      flexibilityDays: flexibilityDays ?? this.flexibilityDays,
+      homeAirportCode:
+          clearHomeAirportCode ? null : (homeAirportCode ?? this.homeAirportCode),
+      directFlightsOnly: clearDirectFlightsOnly
+          ? null
+          : (directFlightsOnly ?? this.directFlightsOnly),
+      excludedLocationIds: excludedLocationIds ?? this.excludedLocationIds,
     );
   }
 
@@ -239,6 +400,17 @@ class TravelerPreferencesModel {
       }
     }
 
+    final rawExcluded = json['excludedLocationIds'];
+    final excludedLocationIds = <String>[];
+    if (rawExcluded is List) {
+      for (final item in rawExcluded) {
+        if (excludedLocationIds.length >= excludedLocationsLimit) break;
+        final id = item == null ? '' : item.toString().trim();
+        if (id.isEmpty || excludedLocationIds.contains(id)) continue;
+        excludedLocationIds.add(id);
+      }
+    }
+
     return TravelerPreferencesModel(
       interests: interests,
       budgetMin: _readDouble(json['budgetMin']),
@@ -246,6 +418,18 @@ class TravelerPreferencesModel {
       preferredMonths: months,
       style: TravelStyle.tryParse(json['style']?.toString()),
       preferredClass: preferredClass,
+      travelCompany: TravelCompany.tryParse(json['travelCompany']?.toString()),
+      tripDaysMin:
+          _readIntInRange(json['tripDaysMin'], tripDaysMinLimit, tripDaysMaxLimit),
+      tripDaysMax:
+          _readIntInRange(json['tripDaysMax'], tripDaysMinLimit, tripDaysMaxLimit),
+      flexibilityDays:
+          _readIntInRange(json['flexibilityDays'], 0, flexibilityDaysLimit),
+      homeAirportCode: _readIataCode(json['homeAirportCode']),
+      directFlightsOnly: json['directFlightsOnly'] is bool
+          ? json['directFlightsOnly'] as bool
+          : null,
+      excludedLocationIds: excludedLocationIds,
     );
   }
 
@@ -256,6 +440,32 @@ class TravelerPreferencesModel {
     return double.tryParse(value?.toString() ?? '') ?? 0;
   }
 
+  /// Entero opcional dentro de `[min, max]`. Devuelve `null` (no un
+  /// valor corregido) cuando el dato falta, no es número entero o está
+  /// fuera de rango: el backend rechazaría el `PUT` y prefiero que el
+  /// campo aparezca como "no declarado" antes que guardar un límite
+  /// inválido que además bloquearía guardar.
+  static int? _readIntInRange(Object? value, int min, int max) {
+    int? parsed;
+    if (value is int) {
+      parsed = value;
+    } else if (value is num && value == value.round()) {
+      parsed = value.toInt();
+    } else if (value is String) {
+      parsed = int.tryParse(value.trim());
+    }
+    if (parsed == null || parsed < min || parsed > max) return null;
+    return parsed;
+  }
+
+  /// Código IATA de 3 letras, normalizado a MAYÚSCULAS. Cualquier otra
+  /// cosa (2 letras, número, texto raro) se descarta como `null`.
+  static String? _readIataCode(Object? value) {
+    if (value is! String) return null;
+    final code = value.trim().toUpperCase();
+    return RegExp(r'^[A-Z]{3}$').hasMatch(code) ? code : null;
+  }
+
   Map<String, dynamic> toJson() => {
         'interests': interests.map((interest) => interest.name).toList(),
         'budgetMin': budgetMin,
@@ -263,5 +473,17 @@ class TravelerPreferencesModel {
         'preferredMonths': preferredMonths,
         'style': style?.name,
         'preferredClass': preferredClass?.storageKey,
+        // Campos ampliados: solo se envían los declarados, salvo
+        // `excludedLocationIds`, que SIEMPRE va (aunque esté vacío):
+        // así el usuario puede VACIAR la lista en el servidor con un
+        // PUT que la traiga `[]`, en vez de que el backend conserve
+        // las exclusiones anteriores.
+        if (travelCompany != null) 'travelCompany': travelCompany!.name,
+        if (tripDaysMin != null) 'tripDaysMin': tripDaysMin,
+        if (tripDaysMax != null) 'tripDaysMax': tripDaysMax,
+        if (flexibilityDays != null) 'flexibilityDays': flexibilityDays,
+        if (homeAirportCode != null) 'homeAirportCode': homeAirportCode,
+        if (directFlightsOnly != null) 'directFlightsOnly': directFlightsOnly,
+        'excludedLocationIds': excludedLocationIds,
       };
 }

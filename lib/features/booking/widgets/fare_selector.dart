@@ -115,7 +115,9 @@ class FareSelector extends StatelessWidget {
                                 BorderRadius.circular(AppSpacing.radiusSm),
                           ),
                           child: Text(
-                            '${selected.seatsAvailable} cupos',
+                            selected.checkedBagKg > 0
+                                ? 'Bodega ${selected.checkedBagKg}kg'
+                                : 'Sin equipaje de bodega',
                             style: const TextStyle(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w700,
@@ -151,9 +153,7 @@ class FareSelector extends StatelessWidget {
                       children: [
                         Expanded(
                           child: Text(
-                            selected.isAlmostSoldOut
-                                ? 'Últimos cupos disponibles en esta tarifa.'
-                                : 'Toca para comparar beneficios y cambiar de tarifa.',
+                            'Toca para comparar beneficios y cambiar de tarifa.',
                             style: TextStyle(
                               fontSize: 11.5,
                               color: AppColors.textOnPrimary
