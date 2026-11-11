@@ -208,6 +208,9 @@ void main() {
       expect(controller.popularDestinations, hasLength(2));
       expect(controller.popularDestinations.first.city, 'Madrid');
       expect(controller.isLoading, isFalse);
+      // Promociones falló (401), así que la pantalla sabe que la carga
+      // fue parcial y puede ofrecer reintento si no hubiera datos.
+      expect(controller.hasError, isTrue);
     });
 
     test('un refresh no pisa el origen y destino que el usuario ya eligió',
@@ -243,6 +246,9 @@ void main() {
 
       expect(controller.isLoading, isFalse);
       expect(controller.popularDestinations, isEmpty);
+      // Todo falló: Home debe mostrar el estado de error con reintento,
+      // no una pantalla vacía.
+      expect(controller.hasError, isTrue);
     });
   });
 }

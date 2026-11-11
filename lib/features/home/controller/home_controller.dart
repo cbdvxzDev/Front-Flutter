@@ -88,6 +88,12 @@ class HomeController extends ChangeNotifier {
   List<AirportModel> _popularDestinations = [];
   bool _isLoading = false;
 
+  /// `true` cuando la última carga terminó con al menos un recurso
+  /// fallido (API apagada, sin red o timeout). La UI lo usa para
+  /// distinguir "el backend no tiene promociones/destinos" de "no se
+  /// pudo consultar" y ofrecer un reintento en vez de una sección vacía.
+  bool _hasError = false;
+
   TripType get tripType => _tripType;
   AirportModel? get origin => _origin;
   AirportModel? get destination => _destination;
@@ -99,6 +105,7 @@ class HomeController extends ChangeNotifier {
   List<PromotionModel> get promotions => _promotions;
   List<AirportModel> get popularDestinations => _popularDestinations;
   bool get isLoading => _isLoading;
+  bool get hasError => _hasError;
 
   static const AirportModel defaultOrigin = AirportModel(
     code: 'CTG',
@@ -115,24 +122,39 @@ class HomeController extends ChangeNotifier {
   /// Carga inicial de datos. Se llama una sola vez al crear el
   /// controller (ver [HomeScreen]) y también en cada pull-to-refresh.
   ///
-  /// Cada recurso se pide por SEPARADO, no con un `Future.wait`
-  /// único. El backend puede exponer unos endpoints y no otros (o
-  /// cualquiera puede caerse), y con un `Future.wait` un solo error
-  /// tumba TODOS los datos de Home — incluidos los destinos — sin
-  /// dejar rastro, porque el error se tragaba en un `catch (_)` mudo.
+  /// Cada recurso se pide por SEPARADO y con su propio manejo de error.
+  /// El backend puede exponer unos endpoints y no otros (o cualquiera
+  /// puede caerse), y si se compartiera un único punto de fallo un solo
+  /// error tumbaría TODOS los datos de Home — incluidos los destinos —
+  /// sin dejar rastro, porque el error se tragaba en un `catch (_)` mudo.
   ///
-  /// Ahora cada carga aísla su propio fallo: lo que sí se pudo cargar
-  /// se muestra, lo que no se conserva lo que ya había y el error
-  /// queda registrado en la consola para poder diagnosticarlo.
+  /// Las tres peticiones se lanzan en paralelo, pero cada carga aísla su
+  /// propio fallo: lo que sí se pudo cargar se muestra, lo que no se
+  /// conserva lo que ya había y el error queda registrado en la consola
+  /// para poder diagnosticarlo.
   Future<void> loadHomeData() async {
     _isLoading = true;
     notifyListeners();
 
-    final airports = await _loadSafely(_repository.getAirports, 'aeropuertos');
-    final promotions =
-        await _loadSafely(_repository.getPromotions, 'promociones');
-    final destinations =
-        await _loadSafely(_repository.getPopularDestinations, 'destinos');
+    // Las tres peticiones se lanzan ANTES de esperar la primera, así
+    // corren en paralelo. Cada una sigue aislada por [_loadSafely], de
+    // modo que un endpoint caído no tumba a los demás; el beneficio es
+    // que, con la API lenta o apagada, el skeleton dura lo que tarda la
+    // petición más lenta (el timeout de 12s del ApiClient) y no la suma
+    // de las tres esperas encadenadas.
+    final airportsFuture =
+        _loadSafely(_repository.getAirports, 'aeropuertos');
+    final promotionsFuture =
+        _loadSafely(_repository.getPromotions, 'promociones');
+    final destinationsFuture =
+        _loadSafely(_repository.getPopularDestinations, 'destinos');
+
+    final airports = await airportsFuture;
+    final promotions = await promotionsFuture;
+    final destinations = await destinationsFuture;
+
+    _hasError =
+        airports == null || promotions == null || destinations == null;
 
     if (airports != null) _airports = airports;
     if (promotions != null) _promotions = promotions;

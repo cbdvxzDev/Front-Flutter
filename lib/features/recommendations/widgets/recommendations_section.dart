@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:royal_airlines/core/animations/app_motion.dart';
 import 'package:royal_airlines/core/theme/app_colors.dart';
 import 'package:royal_airlines/core/theme/app_spacing.dart';
 import 'package:royal_airlines/core/theme/app_theme.dart';
@@ -31,6 +32,9 @@ import 'package:royal_airlines/shared/widgets/custom_button.dart';
 /// Estados:
 /// - Sin preferencias → CTA para completarlas (el motor no tiene con
 ///   qué casar el catálogo).
+/// - Con preferencias y lista remota en vuelo → skeleton con la forma
+///   de la sección (radar + tarjetas), en vez de mostrar el ranking
+///   "predefinido" del motor local mientras llega el backend.
 /// - Con preferencias → tarjetas con % de afinidad (cargando de fondo
 ///   la lista remota si hay sesión).
 class RecommendationsSection extends StatefulWidget {
@@ -319,15 +323,13 @@ class _RecommendationsSectionState extends State<RecommendationsSection> {
             color: AppColors.textTertiary,
           ),
         ),
-        if (_controller.isLoading && recommendations.isEmpty) ...[
-          // Cargando la lista del backend sin resultado local previo:
-          // barra fina en vez de tarjetas vacías.
+        if (_controller.isLoading && _controller.recommendationId == null) ...[
+          // Mientras `GET /recommendations` está en vuelo todavía no hay
+          // lista autoritativa del backend. Se ocultan los resultados
+          // del motor local (el catálogo "predefinido") y se muestra un
+          // skeleton con la forma real de la sección (radar + tarjetas).
           const SizedBox(height: AppSpacing.lg),
-          const LinearProgressIndicator(
-            color: AppColors.primary,
-            backgroundColor: AppColors.surfaceVariant,
-            minHeight: 2,
-          ),
+          const _RecommendationsSkeleton(),
         ] else ...[
           const SizedBox(height: AppSpacing.lg),
           // Radar multi-destino (el gráfico que pidió el profesor):
@@ -422,3 +424,218 @@ class _EmptyState extends StatelessWidget {
     );
   }
 }
+
+/// Placeholder de carga de la sección "Recomendado para ti".
+///
+/// Reproduce el layout real (radar multi-destino + tarjetas) mientras
+/// se espera la lista del backend, para que el contenido no "salte"
+/// cuando llegue. Sigue el mismo pulso suave que los skeletons de
+/// `reservation_screen.dart` (sin paquetes externos).
+class _RecommendationsSkeleton extends StatefulWidget {
+  const _RecommendationsSkeleton();
+
+  @override
+  State<_RecommendationsSkeleton> createState() =>
+      _RecommendationsSkeletonState();
+}
+
+class _RecommendationsSkeletonState extends State<_RecommendationsSkeleton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: AppMotion.slow,
+    )..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        final glow = _controller.value;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Radar de comparación.
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(AppSpacing.lg),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
+                border: Border.all(color: AppColors.border),
+                boxShadow: AppShadows.card,
+              ),
+              child: Column(
+                children: [
+                  _SkeletonBox(
+                    width: double.infinity,
+                    height: 240,
+                    glow: glow,
+                    borderRadius: AppSpacing.radiusMd,
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      _SkeletonBox(width: 76, height: 11, glow: glow),
+                      const SizedBox(width: AppSpacing.md),
+                      _SkeletonBox(width: 76, height: 11, glow: glow),
+                      const SizedBox(width: AppSpacing.md),
+                      _SkeletonBox(width: 76, height: 11, glow: glow),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: AppSpacing.xl),
+            for (var index = 0; index < 3; index++) ...[
+              _RecommendationCardSkeleton(
+                glow: (glow + (index * 0.08)).clamp(0.0, 1.0),
+              ),
+              const SizedBox(height: AppSpacing.md),
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Tarjeta skeleton con la misma silueta que [RecommendationCard]:
+/// ciudad + país, badge de afinidad, tags, precio y razones.
+class _RecommendationCardSkeleton extends StatelessWidget {
+  final double glow;
+
+  const _RecommendationCardSkeleton({required this.glow});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(AppSpacing.lg),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
+        border: Border.all(color: AppColors.border),
+        boxShadow: AppShadows.card,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _SkeletonBox(width: 140, height: 18, glow: glow),
+                    const SizedBox(height: AppSpacing.sm),
+                    _SkeletonBox(width: 96, height: 12, glow: glow),
+                  ],
+                ),
+              ),
+              const SizedBox(width: AppSpacing.md),
+              _SkeletonBox(
+                width: 58,
+                height: 44,
+                glow: glow,
+                borderRadius: AppSpacing.radiusMd,
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.md),
+          Row(
+            children: [
+              _SkeletonBox(
+                width: 64,
+                height: 22,
+                glow: glow,
+                borderRadius: AppSpacing.radiusSm,
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              _SkeletonBox(
+                width: 84,
+                height: 22,
+                glow: glow,
+                borderRadius: AppSpacing.radiusSm,
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              _SkeletonBox(
+                width: 58,
+                height: 22,
+                glow: glow,
+                borderRadius: AppSpacing.radiusSm,
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.md),
+          _SkeletonBox(width: 120, height: 12, glow: glow),
+          const SizedBox(height: AppSpacing.md),
+          _SkeletonBox(width: double.infinity, height: 11, glow: glow),
+          const SizedBox(height: AppSpacing.sm),
+          _SkeletonBox(width: double.infinity, height: 11, glow: glow),
+          const SizedBox(height: AppSpacing.md),
+          Align(
+            alignment: Alignment.centerRight,
+            child: _SkeletonBox(width: 132, height: 12, glow: glow),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SkeletonBox extends StatelessWidget {
+  final double width;
+  final double height;
+  final double glow;
+  final double borderRadius;
+
+  const _SkeletonBox({
+    required this.width,
+    required this.height,
+    required this.glow,
+    this.borderRadius = AppSpacing.radiusSm,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final highlightColor = Color.lerp(
+          AppColors.skeletonBase,
+          AppColors.skeletonHighlight,
+          0.22 + (glow * 0.52),
+        ) ??
+        AppColors.skeletonBase;
+
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(borderRadius),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            AppColors.skeletonBase,
+            highlightColor,
+            AppColors.skeletonBase,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
