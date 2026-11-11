@@ -34,10 +34,22 @@ class CustomNavigationBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.of(context).padding.bottom;
+    // Los insets del sistema cambian según el dispositivo: navegación por
+    // gestos (barra fina), por botones (barra alta), notch/cutouts en
+    // horizontal, o el home indicator de iOS. Sin sumarlos, la barra queda
+    // debajo de los controles del móvil y sus botones se superponen.
+    //
+    // Se usa `padding` (no `viewPadding`) para que, cuando aparece el
+    // teclado, el inset inferior pase a 0 y la barra no se desplace de más.
+    final padding = MediaQuery.paddingOf(context);
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(14, 0, 14, bottomInset > 0 ? 12 : 16),
+      padding: EdgeInsets.fromLTRB(
+        14 + padding.left,
+        0,
+        14 + padding.right,
+        16 + padding.bottom,
+      ),
       child: Container(
         height: 68,
         padding: const EdgeInsets.symmetric(horizontal: 6),
