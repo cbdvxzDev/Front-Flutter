@@ -348,7 +348,7 @@ class AuthService {
       final response = await _apiClient.post(
         endpoint,
         body: {
-          'identityToken': identityToken,
+          (endpoint == ApiEndpoints.authGoogle ? 'idToken' : 'identityToken'): identityToken,
           if (fullName != null && fullName.isNotEmpty) 'fullName': fullName,
         },
       );
